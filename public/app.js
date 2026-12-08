@@ -473,6 +473,37 @@ function openGameOrder(gameId) {
   renderOrderProducts();
   updateCheckoutSummary();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  autoSyncStorePrices(gameId);
+}
+
+async function autoSyncStorePrices(gameId) {
+  try {
+    const syncRes = await apiFetch('/api/store/sync-prices', { method: 'POST' });
+    if (!syncRes.data?.ok || !syncRes.data?.synced) return;
+
+    const storeRes = await apiFetch('/api/store/games');
+    if (!storeRes.data?.ok) return;
+
+    state.games = storeRes.data.games || [];
+    renderGamesGrid();
+
+    if (state.selectedGame?.id === gameId) {
+      const updatedGame = state.games.find((g) => g.id === gameId);
+      if (updatedGame) {
+        state.selectedGame = updatedGame;
+        if (state.selectedProduct) {
+          const updatedProd = (updatedGame.products || []).find(
+            (p) => p.buyer_sku_code === state.selectedProduct.buyer_sku_code
+          );
+          if (updatedProd) state.selectedProduct = updatedProd;
+        }
+        renderOrderProducts();
+        updateCheckoutSummary();
+      }
+    }
+  } catch {
+    // Abaikan error auto-sync background agar pengalaman user tidak terganggu
+  }
 }
 
 function getZoneValue() {

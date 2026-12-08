@@ -968,6 +968,119 @@ app.post('/api/saldo', requireAdminToken, async (req, res) => {
   }
 });
 
+const AUTO_SYNC_COOLDOWN_MS = 2 * 60 * 1000; // 2 menit cooldown agar tidak kena rate-limit Digiflazz
+let prepaidAutoSyncPromise = null;
+
+async function syncPrepaidPricelistFromDigiflazz({ username, apiKey, cfg, filters = {} }) {
+  const upstream = await fetchPriceList({
+    username,
+    apiKey,
+    cmd: 'prepaid',
+    code: filters.code,
+    brand: filters.brand,
+    category: filters.category,
+    type: filters.type,
+  });
+
+  const isArrayData = Array.isArray(upstream.json?.data);
+  if (!upstream.ok || !isArrayData) {
+    const errMsg =
+      upstream.json?.data?.message ||
+      upstream.json?.message ||
+      `Digiflazz mengembalikan status HTTP ${upstream.status}`;
+    const err = new Error(errMsg);
+    err.status = upstream.ok ? 400 : upstream.status;
+    err.rc = upstream.json?.data?.rc || null;
+    err.raw = upstream.json;
+    throw err;
+  }
+
+  const meta = {
+    cmd: 'prepaid',
+    endpoint: upstream.endpoint,
+    fetchedAt: new Date().toISOString(),
+    count: upstream.json.data.length,
+    filters: {
+      code: filters.code || null,
+      category: filters.category || null,
+      brand: filters.brand || null,
+      type: filters.type || null,
+    },
+  };
+
+  await setPricelistCache('prepaid', { data: upstream.json.data, meta });
+  await syncGamesCatalog(GAMES_CATALOG, cfg.disabledGames);
+
+  const mappedProducts = [];
+  for (const item of upstream.json.data) {
+    if (isCheckNicknameProduct(item)) continue;
+    const matchedGame = GAMES_CATALOG.find((g) => matchProductToGame(item, g));
+    if (!matchedGame) continue;
+    const basePrice = Number(item.price || 0);
+    mappedProducts.push({
+      game_id: matchedGame.id,
+      sku_code: String(item.buyer_sku_code || '').trim(),
+      name: String(item.product_name || item.buyer_sku_code || '').trim(),
+      base_price: basePrice,
+      sell_price: calculateSellingPrice(basePrice, cfg),
+      is_active: Boolean(item.buyer_product_status && item.seller_product_status),
+    });
+  }
+  await syncProductsToDb(mappedProducts);
+
+  return { data: upstream.json.data, meta };
+}
+
+app.post('/api/store/sync-prices', async (_req, res) => {
+  try {
+    const [cfg, cached] = await Promise.all([
+      getConfig(),
+      getPricelistCache('prepaid'),
+    ]);
+    const username = String(cfg.username || '').trim();
+    const apiKey = String(cfg.apiKey || '').trim();
+    if (!username || !apiKey) {
+      return res.json({ ok: true, synced: false, reason: 'NO_CREDENTIALS' });
+    }
+
+    const lastFetchedMs = cached?.meta?.fetchedAt
+      ? new Date(cached.meta.fetchedAt).getTime()
+      : 0;
+    if (lastFetchedMs && Date.now() - lastFetchedMs < AUTO_SYNC_COOLDOWN_MS) {
+      return res.json({
+        ok: true,
+        synced: false,
+        reason: 'FRESH',
+        fetchedAt: cached.meta.fetchedAt,
+      });
+    }
+
+    if (!prepaidAutoSyncPromise) {
+      prepaidAutoSyncPromise = syncPrepaidPricelistFromDigiflazz({
+        username,
+        apiKey,
+        cfg,
+      }).finally(() => {
+        prepaidAutoSyncPromise = null;
+      });
+    }
+
+    const result = await prepaidAutoSyncPromise;
+    return res.json({
+      ok: true,
+      synced: true,
+      fetchedAt: result.meta.fetchedAt,
+      count: result.meta.count,
+    });
+  } catch (err) {
+    return res.json({
+      ok: false,
+      synced: false,
+      error: err.message,
+    });
+  }
+});
+
 // --- Price List Endpoints (Admin Only) ---
 app.get('/api/price-list/cache', requireAdminToken, async (req, res) => {
   const cmd = req.query.cmd === 'pasca' ? 'pasca' : 'prepaid';
@@ -996,6 +1109,20 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
         ok: false,
         error:
           'Username dan API Key Digiflazz wajib diisi terlebih dahulu di Pengaturan API.',
+      });
+    }
+
+    if (cmd === 'prepaid') {
+      const result = await syncPrepaidPricelistFromDigiflazz({
+        username,
+        apiKey,
+        cfg,
+        filters: body,
+      });
+      return res.json({
+        ok: true,
+        data: result.data,
+        meta: result.meta,
       });
     }
 
@@ -1038,35 +1165,17 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
 
     await setPricelistCache(cmd, { data: upstream.json.data, meta });
 
-    if (cmd === 'prepaid') {
-      await syncGamesCatalog(GAMES_CATALOG, cfg.disabledGames);
-      const mappedProducts = [];
-      for (const item of upstream.json.data) {
-        if (isCheckNicknameProduct(item)) continue;
-        const matchedGame = GAMES_CATALOG.find((g) => matchProductToGame(item, g));
-        if (!matchedGame) continue;
-        const basePrice = Number(item.price || 0);
-        mappedProducts.push({
-          game_id: matchedGame.id,
-          sku_code: String(item.buyer_sku_code || '').trim(),
-          name: String(item.product_name || item.buyer_sku_code || '').trim(),
-          base_price: basePrice,
-          sell_price: calculateSellingPrice(basePrice, cfg),
-          is_active: Boolean(item.buyer_product_status && item.seller_product_status),
-        });
-      }
-      await syncProductsToDb(mappedProducts);
-    }
-
     return res.json({
       ok: true,
       data: upstream.json.data,
       meta,
     });
   } catch (err) {
-    return res.status(500).json({
+    return res.status(err.status || 500).json({
       ok: false,
-      error: `Gagal menghubungi API Digiflazz: ${err.message}`,
+      error: err.status ? err.message : `Gagal menghubungi API Digiflazz: ${err.message}`,
+      rc: err.rc || null,
+      raw: err.raw || undefined,
     });
   }
 });
