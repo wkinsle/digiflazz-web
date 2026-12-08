@@ -158,7 +158,7 @@ app.get('/api/health', (_req, res) => {
 function getAdminTokenSecret(cfg) {
   return process.env.ADMIN_JWT_SECRET || crypto
     .createHash('sha256')
-    .update(`${cfg.adminUsername || 'tomo'}:${cfg.adminPassword || 'Tomsxx1999'}:${cfg.apiKey || 'digiflazz'}`)
+    .update(`${cfg.adminUsername || 'admin'}:${cfg.adminPassword || ''}:${cfg.apiKey || 'digiflazz'}`)
     .digest('hex');
 }
 
@@ -204,10 +204,10 @@ app.post('/api/admin/login', async (req, res) => {
   const cfg = await getConfig();
   const username = String(req.body?.username || '').trim();
   const password = String(req.body?.password || '').trim();
-  const validUser = String(cfg.adminUsername || 'tomo');
-  const validPass = String(cfg.adminPassword || 'Tomsxx1999');
+  const validUser = String(cfg.adminUsername || 'admin');
+  const validPass = String(cfg.adminPassword || '');
 
-  if (!username || !password || username !== validUser || password !== validPass) {
+  if (!username || !password || !validPass || username !== validUser || password !== validPass) {
     return res.status(401).json({
       ok: false,
       error: 'Username atau Password Admin salah.',

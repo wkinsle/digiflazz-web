@@ -26,8 +26,8 @@ function getDefaultConfig() {
     devApiKey: process.env.DIGIFLAZZ_DEV_KEY || '',
     webhookSecret: process.env.DIGIFLAZZ_WEBHOOK_SECRET || '',
     testingMode: process.env.DIGIFLAZZ_TESTING === 'true',
-    adminUsername: process.env.ADMIN_USERNAME || 'tomo',
-    adminPassword: process.env.ADMIN_PASSWORD || 'Tomsxx1999',
+    adminUsername: process.env.ADMIN_USERNAME || 'admin',
+    adminPassword: process.env.ADMIN_PASSWORD || '',
     profitMarginType: 'percent', // 'percent' | 'fixed'
     profitMarginValue: 5,
     gameCheckSkus: {}, // { [gameId]: { sku: 'mlcekk', format: 'concat' } }
@@ -53,8 +53,8 @@ function mergeConfigWithEnv(saved = {}) {
       process.env.DIGIFLAZZ_TESTING !== ''
         ? process.env.DIGIFLAZZ_TESTING === 'true'
         : Boolean(saved.testingMode),
-    adminUsername: process.env.ADMIN_USERNAME || saved.adminUsername || 'tomo',
-    adminPassword: process.env.ADMIN_PASSWORD || saved.adminPassword || 'Tomsxx1999',
+    adminUsername: process.env.ADMIN_USERNAME || saved.adminUsername || 'admin',
+    adminPassword: process.env.ADMIN_PASSWORD || saved.adminPassword || '',
     gameCheckSkus: {
       ...(defaults.gameCheckSkus || {}),
       ...(saved.gameCheckSkus && typeof saved.gameCheckSkus === 'object'
@@ -89,8 +89,8 @@ async function saveConfig(partial) {
       devApiKey: String(merged.devApiKey || ''),
       webhookSecret: String(merged.webhookSecret || ''),
       testingMode: Boolean(merged.testingMode),
-      adminUsername: String(merged.adminUsername || 'tomo'),
-      adminPassword: String(merged.adminPassword || 'Tomsxx1999'),
+      adminUsername: String(merged.adminUsername || 'admin'),
+      adminPassword: String(merged.adminPassword || ''),
       profitMarginType: String(merged.profitMarginType || 'percent'),
       profitMarginValue: Number(merged.profitMarginValue ?? 5),
       gameCheckSkus: merged.gameCheckSkus || {},
@@ -103,8 +103,8 @@ async function saveConfig(partial) {
       devApiKey: String(merged.devApiKey || ''),
       webhookSecret: String(merged.webhookSecret || ''),
       testingMode: Boolean(merged.testingMode),
-      adminUsername: String(merged.adminUsername || 'tomo'),
-      adminPassword: String(merged.adminPassword || 'Tomsxx1999'),
+      adminUsername: String(merged.adminUsername || 'admin'),
+      adminPassword: String(merged.adminPassword || ''),
       profitMarginType: String(merged.profitMarginType || 'percent'),
       profitMarginValue: Number(merged.profitMarginValue ?? 5),
       gameCheckSkus: merged.gameCheckSkus || {},
