@@ -349,7 +349,7 @@ async function loadConfigAndStore() {
       : 'Belum ada Development Key (opsional untuk Mode Testing).';
     $('#cfg-testing-mode').checked = Boolean(state.config.testingMode);
     $('#margin-type').value = state.config.profitMarginType || 'percent';
-    $('#margin-value').value = state.config.profitMarginValue ?? 5;
+    $('#margin-value').value = state.config.profitMarginValue ?? 15;
     if ($('#cfg-google-client-id')) {
       $('#cfg-google-client-id').value = state.config.googleClientId || '';
     }
@@ -1752,6 +1752,7 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#admin-lock-screen').hidden = false;
     $('#admin-dashboard-content').hidden = true;
     updateBuyerUI();
+    loadConfigAndStore();
     navigateRoute('/');
     showToast('Berhasil logout.');
   };
@@ -1912,7 +1913,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (res.data?.ok) {
       showToast('Margin keuntungan disimpan!');
       await loadConfigAndStore();
-      renderAdminProductsTable();
+      await loadAdminProducts();
     }
   });
 

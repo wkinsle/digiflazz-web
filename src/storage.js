@@ -29,7 +29,7 @@ function getDefaultConfig() {
     adminUsername: process.env.ADMIN_USERNAME || 'admin',
     adminPassword: process.env.ADMIN_PASSWORD || '',
     profitMarginType: 'percent', // 'percent' | 'fixed'
-    profitMarginValue: 5,
+    profitMarginValue: 15,
     gameCheckSkus: {}, // { [gameId]: { sku: 'mlcekk', format: 'concat' } }
     disabledGames: [],
   };
@@ -92,7 +92,7 @@ async function saveConfig(partial) {
       adminUsername: String(merged.adminUsername || 'admin'),
       adminPassword: String(merged.adminPassword || ''),
       profitMarginType: String(merged.profitMarginType || 'percent'),
-      profitMarginValue: Number(merged.profitMarginValue ?? 5),
+      profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
       googleClientId: String(merged.googleClientId || '').trim(),
@@ -106,7 +106,7 @@ async function saveConfig(partial) {
       adminUsername: String(merged.adminUsername || 'admin'),
       adminPassword: String(merged.adminPassword || ''),
       profitMarginType: String(merged.profitMarginType || 'percent'),
-      profitMarginValue: Number(merged.profitMarginValue ?? 5),
+      profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
       googleClientId: String(merged.googleClientId || '').trim(),
@@ -245,7 +245,7 @@ async function getSiteSettings() {
       saved?.telegram_bot_token || process.env.TELEGRAM_BOT_TOKEN || '',
     telegram_chat_id:
       saved?.telegram_chat_id || process.env.TELEGRAM_CHAT_ID || '',
-    profit_margin_percent: Number(saved?.profit_margin_percent ?? 5),
+    profit_margin_percent: Number(saved?.profit_margin_percent ?? 15),
     maintenance_mode: Boolean(saved?.maintenance_mode),
     updated_at: saved?.updated_at || null,
   };
@@ -458,6 +458,30 @@ async function listAllProducts() {
   return prisma.product.findMany({
     orderBy: [{ game_id: 'asc' }, { sell_price: 'asc' }],
   });
+}
+
+async function recalculateNonCustomProductPrices(calcFn) {
+  const products = await prisma.product.findMany({
+    where: { is_custom_price: false },
+    select: { id: true, base_price: true, sell_price: true },
+  });
+  const ops = [];
+  for (const p of products) {
+    const nextSell = Math.max(0, Math.round(Number(calcFn(p.base_price) || 0)));
+    if (nextSell !== p.sell_price) {
+      ops.push(
+        prisma.product.update({
+          where: { id: p.id },
+          data: { sell_price: nextSell },
+        })
+      );
+    }
+  }
+  const chunkSize = 50;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    await prisma.$transaction(ops.slice(i, i + chunkSize));
+  }
+  return ops.length;
 }
 
 async function createManualProduct({ game_id, sku_code, name, base_price, sell_price, image_url, is_active = true }) {
@@ -953,6 +977,7 @@ module.exports = {
   syncGamesCatalog,
   listGames,
   syncProductsToDb,
+  recalculateNonCustomProductPrices,
   listAllProducts,
   createManualProduct,
   updateProductById,

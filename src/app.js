@@ -15,6 +15,7 @@ const {
   syncGamesCatalog,
   listGames,
   syncProductsToDb,
+  recalculateNonCustomProductPrices,
   listAllProducts,
   createManualProduct,
   updateProductById,
@@ -124,6 +125,12 @@ app.use((req, _res, next) => {
       req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
     }
   }
+  next();
+});
+
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   next();
 });
 
@@ -698,7 +705,7 @@ app.get('/api/config', async (req, res) => {
       config: {
         googleClientId: cfg.googleClientId || '',
         profitMarginType: cfg.profitMarginType || 'percent',
-        profitMarginValue: Number(cfg.profitMarginValue ?? 5),
+        profitMarginValue: Number(cfg.profitMarginValue ?? 15),
       },
     });
   }
@@ -721,7 +728,7 @@ app.get('/api/config', async (req, res) => {
         : '',
       testingMode: Boolean(cfg.testingMode),
       profitMarginType: cfg.profitMarginType || 'percent',
-      profitMarginValue: Number(cfg.profitMarginValue ?? 5),
+      profitMarginValue: Number(cfg.profitMarginValue ?? 15),
       gameCheckSkus: cfg.gameCheckSkus || {},
       disabledGames: cfg.disabledGames || [],
       googleClientId: cfg.googleClientId || '',
@@ -773,6 +780,11 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   }
 
   const updated = await saveConfig(patch);
+  if (patch.profitMarginType !== undefined || patch.profitMarginValue !== undefined) {
+    await recalculateNonCustomProductPrices((basePrice) =>
+      calculateSellingPrice(basePrice, updated)
+    );
+  }
   res.json({
     ok: true,
     message: 'Konfigurasi berhasil disimpan.',
@@ -840,7 +852,13 @@ app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, re
 
 // --- Admin: Kelola Produk (Edit Harga/Nama/Foto Produk Digiflazz & Tambah Produk Manual) ---
 app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
-  const products = await listAllProducts();
+  const [cfg, rawProducts] = await Promise.all([getConfig(), listAllProducts()]);
+  const products = rawProducts.map((p) => ({
+    ...p,
+    sell_price: p.is_custom_price
+      ? Number(p.sell_price)
+      : calculateSellingPrice(p.base_price, cfg),
+  }));
   res.json({ ok: true, products });
 });
 
@@ -1506,9 +1524,9 @@ app.post('/api/transaction', async (req, res) => {
       : cachedProduct
         ? Number(cachedProduct.price) || 0
         : 0;
-    const sellPrice = dbProduct
+    const sellPrice = dbProduct?.is_custom_price
       ? Number(dbProduct.sell_price)
-      : cachedProduct
+      : basePrice > 0
         ? calculateSellingPrice(basePrice, cfg)
         : 0;
 

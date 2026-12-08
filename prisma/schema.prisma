@@ -68,7 +68,7 @@ model SiteSetting {
   flash_sale_end        String   @default("")
   telegram_bot_token    String   @default("")
   telegram_chat_id      String   @default("")
-  profit_margin_percent Float    @default(5)
+  profit_margin_percent Float    @default(15)
   maintenance_mode      Boolean  @default(false)
   updated_at            DateTime @updatedAt
 
@@ -85,7 +85,7 @@ model AppConfig {
   adminUsername     String   @default("admin")
   adminPassword     String   @default("")
   profitMarginType  String   @default("percent")
-  profitMarginValue Float    @default(5)
+  profitMarginValue Float    @default(15)
   gameCheckSkus     Json     @default("{}")
   disabledGames     Json     @default("[]")
   googleClientId    String   @default("")
