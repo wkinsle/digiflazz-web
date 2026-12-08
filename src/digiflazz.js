@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { ProxyAgent } = require('undici');
+const { ProxyAgent, fetch: undiciFetch } = require('undici');
 
 const DIGIFLAZZ_BASE = 'https://api.digiflazz.com/v1';
 
@@ -31,7 +31,7 @@ function md5Sign(username, apiKey, suffix) {
 async function postDigiflazz(path, payload) {
   const endpoint = `${DIGIFLAZZ_BASE}${path}`;
   const dispatcher = getProxyDispatcher();
-  const res = await fetch(endpoint, {
+  const res = await undiciFetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
