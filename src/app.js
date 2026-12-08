@@ -1,0 +1,2097 @@
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const bcrypt = require('bcryptjs');
+const multer = require('multer');
+
+const {
+  IS_SERVERLESS,
+  getConfig,
+  saveConfig,
+  getSiteSettings,
+  saveSiteSettings,
+  updateGameThumbnail,
+  sendTelegramAlert,
+  syncGamesCatalog,
+  listGames,
+  syncProductsToDb,
+  listAllProducts,
+  createManualProduct,
+  updateProductById,
+  deleteManualProductById,
+  findProductBySku,
+  mapDigiflazzStatusToOrderStatus,
+  listBuyers,
+  findBuyerByToken,
+  findBuyerByUsername,
+  findBuyerByGoogleOrEmail,
+  createBuyer,
+  updateBuyer,
+  adjustBuyerBalance,
+  deductBuyerBalanceIfEnough,
+  listDeposits,
+  createDeposit,
+  approveDeposit,
+  rejectDeposit,
+  listTransactions,
+  findTransactionByRefId,
+  createTransactionRecord,
+  updateTransactionRecord,
+  listWebhooks,
+  createWebhookLog,
+  clearWebhooks,
+  getPricelistCache,
+  setPricelistCache,
+  getGameIdCache,
+  saveGameIdCache,
+  PAYMENT_ACCOUNTS,
+  expireStaleBuyerOrders,
+  countPendingManualOrders,
+  saveOrderProof,
+  getOrderProofRaw,
+  adminConfirmPaymentAtomic,
+  adminRejectPaymentAtomic,
+  acquireSupplierDispatchLock,
+  listAuditLogs,
+  createAuditLog,
+  getDailyReport,
+} = require('./storage');
+const {
+  GAMES_CATALOG,
+  formatCustomerNo,
+  isCheckNicknameProduct,
+  matchProductToGame,
+} = require('./gamesCatalog');
+const {
+  cekSaldo,
+  fetchPriceList,
+  createTransaction,
+  requestDeposit,
+} = require('./digiflazz');
+
+const app = express();
+
+// SSE clients for real-time webhook updates (localhost)
+const sseClients = new Set();
+
+function broadcastWebhook(eventRecord) {
+  const payload = `data: ${JSON.stringify(eventRecord)}\n\n`;
+  for (const res of sseClients) {
+    try {
+      res.write(payload);
+    } catch {
+      sseClients.delete(res);
+    }
+  }
+}
+
+// Capture raw body for exact HMAC-SHA1 verification on webhook routes
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
+
+// Normalize Netlify Functions base path if present
+app.use((req, _res, next) => {
+  if (req.url.startsWith('/.netlify/functions/api')) {
+    req.url = req.url.replace('/.netlify/functions/api', '') || '/';
+    if (!req.url.startsWith('/api') && !req.url.startsWith('/webhook')) {
+      req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
+    }
+  }
+  next();
+});
+
+if (!IS_SERVERLESS) {
+  app.use(express.static(path.join(__dirname, '..', 'public')));
+}
+
+function calculateSellingPrice(basePrice, cfg) {
+  const price = Number(basePrice) || 0;
+  const val = Number(cfg.profitMarginValue) || 0;
+  if (cfg.profitMarginType === 'fixed') {
+    return Math.max(0, Math.round(price + val));
+  }
+  return Math.max(0, Math.round(price + (price * val) / 100));
+}
+
+function autoDetectCheckSkuForGame(game, prepaidList) {
+  if (!Array.isArray(prepaidList)) return null;
+  const found = prepaidList.find(
+    (item) => matchProductToGame(item, game) && isCheckNicknameProduct(item)
+  );
+  return found ? found.buyer_sku_code : null;
+}
+
+function extractNicknameFromDigiflazz(data) {
+  if (!data || typeof data !== 'object') return null;
+  if (data.customer_name) return String(data.customer_name).trim();
+  const sn = String(data.sn || '').trim();
+  if (sn && !/^[0-9a-f-]{16,}$/i.test(sn)) {
+    // Format umum provider: "User ID ... Zone ... / Username Baby Blue." atau "Nickname: XYZ"
+    const labeled = sn.match(/(?:username|nickname|nick|nama)\s*[:=]?\s*([^/|\n]+?)(?:\s*\.?\s*$)/i);
+    if (labeled && labeled[1]) return labeled[1].trim();
+    // Format lain: "NICKNAME / ..." atau "NICKNAME"
+    const cleaned = sn.split('/')[0].trim();
+    if (cleaned) return cleaned;
+  }
+  const msg = String(data.message || '').trim();
+  const match = msg.match(/(?:nickname|username|nama)\s*[:=]\s*([^\n,;]+)/i);
+  if (match && match[1]) return match[1].trim();
+  return null;
+}
+
+// --- Health & Environment Info ---
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    runtime: IS_SERVERLESS ? 'netlify-functions' : 'localhost-express',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// --- Admin Auth (Username & Password + Signed Token) ---
+function getAdminTokenSecret(cfg) {
+  return process.env.ADMIN_JWT_SECRET || crypto
+    .createHash('sha256')
+    .update(`${cfg.adminUsername || 'tomo'}:${cfg.adminPassword || 'Tomsxx1999'}:${cfg.apiKey || 'digiflazz'}`)
+    .digest('hex');
+}
+
+function signAdminToken(username, cfg, rememberMe = false) {
+  const ttlMs = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
+  const payload = Buffer.from(
+    JSON.stringify({ username, role: 'OWNER', exp: Date.now() + ttlMs })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getAdminTokenSecret(cfg))
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+async function requireAdminToken(req, res, next) {
+  const token = (req.get('x-admin-token') || '').trim();
+  if (!token || !token.includes('.')) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: Admin wajib login.' });
+  }
+  const [payloadB64, sig] = token.split('.');
+  const cfg = await getConfig();
+  const expectedSig = crypto
+    .createHmac('sha256', getAdminTokenSecret(cfg))
+    .update(payloadB64)
+    .digest('base64url');
+  if (sig !== expectedSig) {
+    return res.status(401).json({ ok: false, error: 'Token Admin tidak valid.' });
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    if (!parsed.exp || parsed.exp < Date.now()) {
+      return res.status(401).json({ ok: false, error: 'Sesi Admin telah berakhir. Silakan login ulang.' });
+    }
+    req.admin = parsed;
+    return next();
+  } catch {
+    return res.status(401).json({ ok: false, error: 'Token Admin rusak.' });
+  }
+}
+
+app.post('/api/admin/login', async (req, res) => {
+  const cfg = await getConfig();
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '').trim();
+  const validUser = String(cfg.adminUsername || 'tomo');
+  const validPass = String(cfg.adminPassword || 'Tomsxx1999');
+
+  if (!username || !password || username !== validUser || password !== validPass) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Username atau Password Admin salah.',
+    });
+  }
+  const rememberMe = Boolean(req.body?.rememberMe);
+  const adminToken = signAdminToken(validUser, cfg, rememberMe);
+  return res.json({
+    ok: true,
+    message: 'Login Admin berhasil.',
+    adminToken,
+    rememberMe,
+    admin: { username: validUser, role: 'OWNER' },
+  });
+});
+
+app.get('/api/admin/me', requireAdminToken, (req, res) => {
+  return res.json({
+    ok: true,
+    admin: { username: req.admin.username, role: req.admin.role, exp: req.admin.exp },
+  });
+});
+
+// --- Buyer Helpers & Auth ---
+function hashPasswordLegacy(pw) {
+  return crypto.createHash('sha256').update(String(pw)).digest('hex');
+}
+
+async function verifyBuyerPassword(plain, storedHash) {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$')) {
+    return bcrypt.compare(String(plain), storedHash);
+  }
+  return storedHash === hashPasswordLegacy(plain);
+}
+
+async function getBuyerFromReq(req) {
+  const auth = req.get('Authorization') || '';
+  const token = auth.startsWith('Bearer ')
+    ? auth.slice(7).trim()
+    : (req.get('x-buyer-token') || '').trim();
+  if (!token) return null;
+  return findBuyerByToken(token);
+}
+
+function sanitizeBuyer(b) {
+  if (!b) return null;
+  return {
+    id: b.id,
+    name: b.name,
+    username: b.username,
+    whatsapp: b.whatsapp || '',
+    balance: Number(b.balance || 0),
+    createdAt: b.createdAt,
+  };
+}
+
+app.post('/api/buyer/register', async (req, res) => {
+  const { name, username, whatsapp, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanName = String(name || '').trim();
+  const cleanPass = String(password || '').trim();
+
+  if (!cleanName || !cleanUser || !cleanPass) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Nama, Username, dan Password wajib diisi.',
+    });
+  }
+  if (cleanPass.length < 4) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Password minimal 4 karakter.',
+    });
+  }
+
+  const existingBuyer = await findBuyerByUsername(cleanUser);
+  if (existingBuyer) {
+    return res.status(409).json({
+      ok: false,
+      error: 'Username sudah terdaftar. Silakan login.',
+    });
+  }
+
+  const passwordHash = await bcrypt.hash(cleanPass, 10);
+  const newBuyer = await createBuyer({
+    id: crypto.randomUUID(),
+    name: cleanName,
+    username: cleanUser,
+    whatsapp: String(whatsapp || '').trim(),
+    passwordHash,
+    balance: 0,
+    token: crypto.randomBytes(24).toString('hex'),
+  });
+
+  return res.json({
+    ok: true,
+    token: newBuyer.token,
+    buyer: sanitizeBuyer(newBuyer),
+  });
+});
+
+app.post('/api/buyer/login', async (req, res) => {
+  const { username, password } = req.body || {};
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanPass = String(password || '').trim();
+
+  const buyer = await findBuyerByUsername(cleanUser);
+  if (!buyer) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Username atau Password Buyer salah.',
+    });
+  }
+
+  if (buyer.lockedUntil && new Date(buyer.lockedUntil) > new Date()) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Akun dikunci sementara 15 menit karena terlalu banyak gagal login.',
+    });
+  }
+
+  const isPassValid = await verifyBuyerPassword(cleanPass, buyer.passwordHash);
+  if (!isPassValid) {
+    const nextFails = Number(buyer.failedLogins || 0) + 1;
+    await updateBuyer(buyer.id, {
+      failedLogins: nextFails,
+      lockedUntil: nextFails >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null,
+    });
+    return res.status(401).json({
+      ok: false,
+      error: 'Username atau Password Buyer salah.',
+    });
+  }
+
+  const token = buyer.token || crypto.randomBytes(24).toString('hex');
+  const upgradedHash =
+    buyer.passwordHash.startsWith('$2a$') || buyer.passwordHash.startsWith('$2b$')
+      ? buyer.passwordHash
+      : await bcrypt.hash(cleanPass, 10);
+
+  const updatedBuyer = await updateBuyer(buyer.id, {
+    token,
+    passwordHash: upgradedHash,
+    failedLogins: 0,
+    lockedUntil: null,
+  });
+
+  return res.json({
+    ok: true,
+    token: updatedBuyer.token,
+    buyer: sanitizeBuyer(updatedBuyer),
+  });
+});
+
+// --- Buyer Login via Google Identity Services (ID Token) ---
+app.post('/api/buyer/google-login', async (req, res) => {
+  try {
+    const credential = String(req.body?.credential || '').trim();
+    if (!credential) {
+      return res.status(400).json({ ok: false, error: 'Google credential wajib diisi.' });
+    }
+
+    const cfg = await getConfig();
+    if (!cfg.googleClientId) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Login Google belum dikonfigurasi (Google Client ID belum diisi oleh Admin).',
+      });
+    }
+
+    const verifyRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`
+    );
+    const info = await verifyRes.json().catch(() => ({}));
+    if (!verifyRes.ok || info.aud !== cfg.googleClientId || !info.email) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Token Google tidak valid atau tidak cocok dengan Client ID.',
+      });
+    }
+    if (info.email_verified !== 'true' && info.email_verified !== true) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Email Google Anda belum terverifikasi.',
+      });
+    }
+
+    const email = String(info.email).toLowerCase();
+    const googleId = String(info.sub);
+    let buyer = await findBuyerByGoogleOrEmail({ googleId, email });
+
+    if (!buyer) {
+      const baseSlug = email.split('@')[0].replace(/[^a-z0-9_]/gi, '').toLowerCase() || 'user';
+      const uniqueUser = `${baseSlug}_${crypto.randomBytes(2).toString('hex')}`;
+      const randomPassHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 10);
+      buyer = await createBuyer({
+        id: crypto.randomUUID(),
+        name: String(info.name || baseSlug).trim(),
+        username: uniqueUser,
+        email,
+        googleId,
+        whatsapp: '',
+        passwordHash: randomPassHash,
+        balance: 0,
+        token: crypto.randomBytes(24).toString('hex'),
+      });
+    } else {
+      const token = buyer.token || crypto.randomBytes(24).toString('hex');
+      buyer = await updateBuyer(buyer.id, {
+        googleId: buyer.googleId || googleId,
+        email: buyer.email || email,
+        token,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      token: buyer.token,
+      buyer: sanitizeBuyer(buyer),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal memverifikasi login Google: ${err.message}`,
+    });
+  }
+});
+
+app.get('/api/buyer/me', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Sesi buyer tidak valid.' });
+  }
+  const [deposits, transactions] = await Promise.all([
+    listDeposits({ buyerId: buyer.id }),
+    listTransactions({ buyerId: buyer.id }),
+  ]);
+  return res.json({
+    ok: true,
+    buyer: sanitizeBuyer(buyer),
+    deposits,
+    transactions,
+  });
+});
+
+app.post('/api/buyer/deposit', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({
+      ok: false,
+      error: 'Silakan login ke Buyer Panel terlebih dahulu untuk isi saldo.',
+    });
+  }
+
+  const amount = Math.round(Number(req.body?.amount || 0));
+  const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim();
+  const note = String(req.body?.note || '').trim();
+
+  if (!amount || amount < 5000) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Minimal isi saldo adalah Rp 5.000.',
+    });
+  }
+
+  const cleanMethod = paymentMethod.toUpperCase();
+  const paymentAccount =
+    PAYMENT_ACCOUNTS.find((a) => a.code === cleanMethod) || PAYMENT_ACCOUNTS[0];
+
+  const depositRecord = await createDeposit({
+    id: `DEP-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    buyerId: buyer.id,
+    buyerUsername: buyer.username,
+    buyerName: buyer.name,
+    amount,
+    paymentMethod: paymentAccount.code,
+    note,
+    status: 'Pending',
+  });
+
+  await sendTelegramAlert(
+    `💰 <b>PERMINTAAN ISI SALDO WALLET</b>\nID: <code>${depositRecord.id}</code>\nBuyer: @${buyer.username} (${buyer.name})\nNominal: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\nCatatan: ${note || '-'}`
+  );
+
+  return res.json({
+    ok: true,
+    message: 'Permintaan isi saldo berhasil dibuat. Silakan transfer sesuai instruksi.',
+    deposit: depositRecord,
+    paymentAccount,
+  });
+});
+
+// --- Admin: Kelola Buyer & Approve Deposit ---
+app.get('/api/admin/buyers', requireAdminToken, async (_req, res) => {
+  const [rawBuyers, deposits] = await Promise.all([
+    listBuyers(),
+    listDeposits(),
+  ]);
+  const buyers = rawBuyers.map(sanitizeBuyer);
+  res.json({ ok: true, buyers, deposits });
+});
+
+app.post('/api/admin/deposit/action', requireAdminToken, async (req, res) => {
+  const { depositId, action } = req.body || {};
+  if (!depositId) {
+    return res.status(400).json({ ok: false, error: 'depositId wajib diisi.' });
+  }
+
+  if (action === 'approve') {
+    const result = await approveDeposit(depositId);
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ ok: false, error: 'Data deposit tidak ditemukan.' });
+    }
+    if (result.error === 'ALREADY_PROCESSED') {
+      return res.status(400).json({
+        ok: false,
+        error: `Deposit sudah berstatus ${result.deposit.status}.`,
+      });
+    }
+    if (result.error === 'BUYER_NOT_FOUND') {
+      return res.status(404).json({ ok: false, error: 'Akun buyer tidak ditemukan.' });
+    }
+    return res.json({
+      ok: true,
+      message: `Deposit ${result.deposit.id} disetujui. Saldo ${result.deposit.buyerUsername} bertambah.`,
+      deposit: result.deposit,
+    });
+  }
+
+  const deposits = await listDeposits();
+  const dep = deposits.find((d) => d.id === depositId);
+  if (!dep) {
+    return res.status(404).json({ ok: false, error: 'Data deposit tidak ditemukan.' });
+  }
+  if (dep.status !== 'Pending') {
+    return res.status(400).json({
+      ok: false,
+      error: `Deposit sudah berstatus ${dep.status}.`,
+    });
+  }
+
+  const rejected = await rejectDeposit(depositId);
+  return res.json({
+    ok: true,
+    message: `Deposit ${rejected.id} ditolak.`,
+    deposit: rejected,
+  });
+});
+
+app.post('/api/admin/buyer/adjust-balance', requireAdminToken, async (req, res) => {
+  const { buyerId, amount } = req.body || {};
+  const delta = Math.round(Number(amount || 0));
+  if (!buyerId || !delta) {
+    return res.status(400).json({ ok: false, error: 'buyerId dan nominal wajib diisi.' });
+  }
+  const updated = await adjustBuyerBalance(buyerId, delta);
+  if (!updated) {
+    return res.status(404).json({ ok: false, error: 'Buyer tidak ditemukan.' });
+  }
+  return res.json({ ok: true, buyer: sanitizeBuyer(updated) });
+});
+
+// --- Admin: Tarik Tiket Deposit Digiflazz (POST /v1/deposit) ---
+app.post('/api/admin/digiflazz-deposit', requireAdminToken, async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const username = (cfg.username || '').trim();
+    const apiKey = (cfg.apiKey || '').trim();
+
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Username dan Production API Key Digiflazz belum diatur di Pengaturan API.',
+      });
+    }
+
+    const amount = Math.round(Number(req.body?.amount || 0));
+    const bank = String(req.body?.bank || '').trim();
+    const owner_name = String(req.body?.owner_name || '').trim();
+
+    if (!amount || amount < 10000) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Nominal deposit minimal Rp 10.000.',
+      });
+    }
+    if (!bank) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Bank tujuan wajib dipilih.',
+      });
+    }
+    if (!owner_name) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Nama pemilik rekening pengirim (owner_name) wajib diisi.',
+      });
+    }
+
+    const result = await requestDeposit({
+      username,
+      apiKey,
+      amount,
+      bank,
+      owner_name,
+    });
+
+    const data = result.json?.data || {};
+    if (!result.ok || (data.rc && data.rc !== '00') || !data.account_no) {
+      return res.status(result.ok ? 400 : result.status).json({
+        ok: false,
+        error:
+          data.message ||
+          result.json?.message ||
+          'Gagal menarik tiket deposit ke Digiflazz.',
+        rc: data.rc || null,
+        raw: result.json,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      ticket: {
+        rc: data.rc || '00',
+        bank: data.bank || bank,
+        payment_method: data.payment_method || 'Bank Transfer',
+        account_no: data.account_no,
+        amount: Number(data.amount || amount),
+        notes: data.notes || '',
+      },
+      raw: result.json,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal menghubungi API Deposit Digiflazz: ${err.message}`,
+    });
+  }
+});
+
+// --- Config Endpoints ---
+function isValidAdminRequest(req, cfg) {
+  const token = (req.get('x-admin-token') || '').trim();
+  if (!token || !token.includes('.')) return false;
+  const [payloadB64, sig] = token.split('.');
+  const expectedSig = crypto
+    .createHmac('sha256', getAdminTokenSecret(cfg))
+    .update(payloadB64)
+    .digest('base64url');
+  if (sig !== expectedSig) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    return Boolean(parsed.exp && parsed.exp >= Date.now());
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/config', async (req, res) => {
+  const cfg = await getConfig();
+  const isAdmin = isValidAdminRequest(req, cfg);
+  if (!isAdmin) {
+    return res.json({
+      ok: true,
+      runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
+      config: {
+        googleClientId: cfg.googleClientId || '',
+        profitMarginType: cfg.profitMarginType || 'percent',
+        profitMarginValue: Number(cfg.profitMarginValue ?? 5),
+      },
+    });
+  }
+  res.json({
+    ok: true,
+    runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
+    config: {
+      username: cfg.username || '',
+      hasApiKey: Boolean(cfg.apiKey),
+      apiKeyMasked: cfg.apiKey
+        ? cfg.apiKey.slice(0, 4) + '••••••••' + cfg.apiKey.slice(-4)
+        : '',
+      hasDevApiKey: Boolean(cfg.devApiKey),
+      devApiKeyMasked: cfg.devApiKey
+        ? cfg.devApiKey.slice(0, 4) + '••••••••' + cfg.devApiKey.slice(-4)
+        : '',
+      hasWebhookSecret: Boolean(cfg.webhookSecret),
+      webhookSecretMasked: cfg.webhookSecret
+        ? cfg.webhookSecret.slice(0, 2) + '••••••' + cfg.webhookSecret.slice(-2)
+        : '',
+      testingMode: Boolean(cfg.testingMode),
+      profitMarginType: cfg.profitMarginType || 'percent',
+      profitMarginValue: Number(cfg.profitMarginValue ?? 5),
+      gameCheckSkus: cfg.gameCheckSkus || {},
+      disabledGames: cfg.disabledGames || [],
+      googleClientId: cfg.googleClientId || '',
+    },
+  });
+});
+
+app.post('/api/config', requireAdminToken, async (req, res) => {
+  const existing = await getConfig();
+  const body = req.body || {};
+
+  const patch = {};
+  if (typeof body.username === 'string') patch.username = body.username.trim();
+  if (typeof body.apiKey === 'string' && body.apiKey.trim() !== '') {
+    patch.apiKey = body.apiKey.trim();
+  }
+  if (typeof body.devApiKey === 'string' && body.devApiKey.trim() !== '') {
+    patch.devApiKey = body.devApiKey.trim();
+  }
+  if (typeof body.webhookSecret === 'string') {
+    patch.webhookSecret = body.webhookSecret.trim();
+  }
+  if (typeof body.testingMode === 'boolean') {
+    patch.testingMode = body.testingMode;
+  }
+  if (typeof body.adminUsername === 'string' && body.adminUsername.trim() !== '') {
+    patch.adminUsername = body.adminUsername.trim();
+  }
+  if (typeof body.adminPassword === 'string' && body.adminPassword.trim() !== '') {
+    patch.adminPassword = body.adminPassword.trim();
+  }
+  if (body.profitMarginType === 'fixed' || body.profitMarginType === 'percent') {
+    patch.profitMarginType = body.profitMarginType;
+  }
+  if (body.profitMarginValue !== undefined && !Number.isNaN(Number(body.profitMarginValue))) {
+    patch.profitMarginValue = Math.max(0, Number(body.profitMarginValue));
+  }
+  if (body.gameCheckSkus && typeof body.gameCheckSkus === 'object') {
+    patch.gameCheckSkus = {
+      ...(existing.gameCheckSkus || {}),
+      ...body.gameCheckSkus,
+    };
+  }
+  if (Array.isArray(body.disabledGames)) {
+    patch.disabledGames = body.disabledGames;
+  }
+  if (typeof body.googleClientId === 'string') {
+    patch.googleClientId = body.googleClientId.trim();
+  }
+
+  const updated = await saveConfig(patch);
+  res.json({
+    ok: true,
+    message: 'Konfigurasi berhasil disimpan.',
+    config: {
+      username: updated.username,
+      hasApiKey: Boolean(updated.apiKey),
+      hasWebhookSecret: Boolean(updated.webhookSecret),
+      testingMode: Boolean(updated.testingMode),
+      profitMarginType: updated.profitMarginType,
+      profitMarginValue: updated.profitMarginValue,
+      gameCheckSkus: updated.gameCheckSkus,
+      disabledGames: updated.disabledGames,
+    },
+  });
+});
+
+// --- Site Settings Endpoints (Nama Toko, Logo, Banner, Flash Sale & Telegram) ---
+function sanitizeSiteSettingsForClient(s) {
+  const { telegram_bot_token, ...rest } = s;
+  return {
+    ...rest,
+    hasTelegramToken: Boolean(telegram_bot_token),
+  };
+}
+
+app.get('/api/site-settings', async (_req, res) => {
+  const settings = await getSiteSettings();
+  res.json({ ok: true, settings: sanitizeSiteSettingsForClient(settings) });
+});
+
+app.post('/api/site-settings', requireAdminToken, async (req, res) => {
+  const updated = await saveSiteSettings(req.body || {});
+  res.json({
+    ok: true,
+    message: 'Pengaturan tampilan, banner & Telegram berhasil disimpan.',
+    settings: sanitizeSiteSettingsForClient(updated),
+  });
+});
+
+app.post('/api/admin/telegram/test', requireAdminToken, async (_req, res) => {
+  const r = await sendTelegramAlert(
+    '✅ <b>Tes Notifikasi Tomsky Shop</b>\nBot Telegram berhasil terhubung ke Dashboard Admin!'
+  );
+  if (!r.ok) {
+    return res.status(400).json({
+      ok: false,
+      error: r.skipped
+        ? 'Telegram Bot Token dan Chat ID belum diisi.'
+        : `Gagal mengirim Telegram (status ${r.status || r.error}).`,
+    });
+  }
+  return res.json({ ok: true, message: 'Pesan tes berhasil dikirim ke Telegram Admin!' });
+});
+
+app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, res) => {
+  const gameId = String(req.params.gameId || '').trim();
+  const thumbnail = String(req.body?.thumbnail || '').trim();
+  try {
+    const updated = await updateGameThumbnail(gameId, thumbnail);
+    return res.json({ ok: true, game: updated });
+  } catch (err) {
+    return res.status(404).json({ ok: false, error: `Game tidak ditemukan: ${err.message}` });
+  }
+});
+
+// --- Admin: Kelola Produk (Edit Harga/Nama/Foto Produk Digiflazz & Tambah Produk Manual) ---
+app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
+  const products = await listAllProducts();
+  res.json({ ok: true, products });
+});
+
+app.post('/api/admin/products', requireAdminToken, async (req, res) => {
+  try {
+    const { game_id, sku_code, name, base_price, sell_price, image_url, is_active } = req.body || {};
+    if (!game_id || !sku_code || !name || !sell_price) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Game, SKU, Nama Produk, dan Harga Jual wajib diisi.',
+      });
+    }
+    const baseNum = Math.max(0, Math.round(Number(base_price || 0)));
+    const sellNum = Math.round(Number(sell_price || 0));
+    if (sellNum <= 0 || baseNum > sellNum) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Harga jual harus lebih besar dari 0 dan >= harga modal.',
+      });
+    }
+
+    const created = await createManualProduct({
+      game_id,
+      sku_code,
+      name,
+      base_price: baseNum,
+      sell_price: sellNum,
+      image_url: image_url || '',
+      is_active: is_active !== false,
+    });
+    return res.status(201).json({ ok: true, product: created });
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: err.code === 'P2002' ? 'SKU Code sudah digunakan oleh produk lain.' : `Gagal membuat produk: ${err.message}`,
+    });
+  }
+});
+
+app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
+  try {
+    const updated = await updateProductById(req.params.id, req.body || {});
+    if (!updated) {
+      return res.status(404).json({ ok: false, error: 'Produk tidak ditemukan.' });
+    }
+    return res.json({ ok: true, product: updated });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: `Gagal update produk: ${err.message}` });
+  }
+});
+
+app.delete('/api/admin/products/:id', requireAdminToken, async (req, res) => {
+  const resDel = await deleteManualProductById(req.params.id);
+  if (resDel.error === 'NOT_FOUND') {
+    return res.status(404).json({ ok: false, error: 'Produk tidak ditemukan.' });
+  }
+  if (resDel.error === 'CANNOT_DELETE_DIGIFLAZZ') {
+    return res.status(400).json({
+      ok: false,
+      error: 'Produk Digiflazz tidak bisa dihapus permanen (nonaktifkan saja via toggle Aktif).',
+    });
+  }
+  return res.json({ ok: true, message: 'Produk manual berhasil dihapus.' });
+});
+
+// --- Cek Saldo Digiflazz (POST /v1/cek-saldo) ---
+app.post('/api/saldo', requireAdminToken, async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const username = (req.body?.username || cfg.username || '').trim();
+    const apiKey = (req.body?.apiKey || cfg.apiKey || '').trim();
+
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Username dan API Key Digiflazz belum diatur.',
+      });
+    }
+
+    const result = await cekSaldo({ username, apiKey });
+    const deposit = result.json?.data?.deposit;
+    if (!result.ok || deposit === undefined) {
+      let errMsg =
+        result.json?.data?.message ||
+        result.json?.message ||
+        'Gagal mengecek saldo Digiflazz.';
+      if (String(errMsg).toLowerCase().includes('signature')) {
+        errMsg += ' (Pastikan memakai Production API Key, bukan Development Key dev-..., dan Username sesuai menu Atur Koneksi API Digiflazz.)';
+      }
+      return res.status(result.ok ? 400 : result.status).json({
+        ok: false,
+        error: errMsg,
+        raw: result.json,
+      });
+    }
+
+    return res.json({
+      ok: true,
+      deposit: Number(deposit),
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal menghubungi Digiflazz: ${err.message}`,
+    });
+  }
+});
+
+// --- Price List Endpoints (Admin Only) ---
+app.get('/api/price-list/cache', requireAdminToken, async (req, res) => {
+  const cmd = req.query.cmd === 'pasca' ? 'pasca' : 'prepaid';
+  const cached = await getPricelistCache(cmd);
+  if (!cached) {
+    return res.json({ ok: true, cached: false, data: [], meta: null });
+  }
+  return res.json({
+    ok: true,
+    cached: true,
+    data: cached.data || [],
+    meta: cached.meta || null,
+  });
+});
+
+app.post('/api/price-list', requireAdminToken, async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const body = req.body || {};
+    const username = (body.username || cfg.username || '').trim();
+    const apiKey = (body.apiKey || cfg.apiKey || '').trim();
+    const cmd = body.cmd === 'pasca' ? 'pasca' : 'prepaid';
+
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Username dan API Key Digiflazz wajib diisi terlebih dahulu di Pengaturan API.',
+      });
+    }
+
+    const upstream = await fetchPriceList({
+      username,
+      apiKey,
+      cmd,
+      code: body.code,
+      brand: body.brand,
+      category: body.category,
+      type: body.type,
+    });
+
+    const isArrayData = Array.isArray(upstream.json?.data);
+    if (!upstream.ok || !isArrayData) {
+      const errMsg =
+        upstream.json?.data?.message ||
+        upstream.json?.message ||
+        `Digiflazz mengembalikan status HTTP ${upstream.status}`;
+      return res.status(upstream.ok ? 400 : upstream.status).json({
+        ok: false,
+        error: errMsg,
+        rc: upstream.json?.data?.rc || null,
+        raw: upstream.json,
+      });
+    }
+
+    const meta = {
+      cmd,
+      endpoint: upstream.endpoint,
+      fetchedAt: new Date().toISOString(),
+      count: upstream.json.data.length,
+      filters: {
+        code: body.code || null,
+        category: body.category || null,
+        brand: body.brand || null,
+        type: body.type || null,
+      },
+    };
+
+    await setPricelistCache(cmd, { data: upstream.json.data, meta });
+
+    if (cmd === 'prepaid') {
+      await syncGamesCatalog(GAMES_CATALOG, cfg.disabledGames);
+      const mappedProducts = [];
+      for (const item of upstream.json.data) {
+        if (isCheckNicknameProduct(item)) continue;
+        const matchedGame = GAMES_CATALOG.find((g) => matchProductToGame(item, g));
+        if (!matchedGame) continue;
+        const basePrice = Number(item.price || 0);
+        mappedProducts.push({
+          game_id: matchedGame.id,
+          sku_code: String(item.buyer_sku_code || '').trim(),
+          name: String(item.product_name || item.buyer_sku_code || '').trim(),
+          base_price: basePrice,
+          sell_price: calculateSellingPrice(basePrice, cfg),
+          is_active: Boolean(item.buyer_product_status && item.seller_product_status),
+        });
+      }
+      await syncProductsToDb(mappedProducts);
+    }
+
+    return res.json({
+      ok: true,
+      data: upstream.json.data,
+      meta,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal menghubungi API Digiflazz: ${err.message}`,
+    });
+  }
+});
+
+// --- Storefront Games + Synced Products ---
+app.get('/api/store/games', async (_req, res) => {
+  const [cfg, cached, dbGames, dbProducts] = await Promise.all([
+    getConfig(),
+    getPricelistCache('prepaid'),
+    listGames(),
+    listAllProducts(),
+  ]);
+  const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
+  const dbThumbMap = new Map((dbGames || []).map((g) => [g.id, g.thumbnail || '']));
+  const dbProductBySku = new Map((dbProducts || []).map((p) => [p.sku_code, p]));
+
+  const games = GAMES_CATALOG.map((game) => {
+    const customCheck = cfg.gameCheckSkus?.[game.id] || {};
+    const autoDetectedSku = autoDetectCheckSkuForGame(game, prepaidList);
+    const checkSku =
+      customCheck.sku !== undefined
+        ? customCheck.sku
+        : autoDetectedSku || game.defaultCheckSku || '';
+    const customerNoFormat = customCheck.format || game.customerNoFormat;
+
+    const seenSkus = new Set();
+    const matchedProducts = prepaidList
+      .filter((p) => matchProductToGame(p, game) && !isCheckNicknameProduct(p))
+      .map((p) => {
+        seenSkus.add(p.buyer_sku_code);
+        const override = dbProductBySku.get(p.buyer_sku_code);
+        const basePrice = Number(p.price) || 0;
+        const sellPrice = override?.is_custom_price
+          ? Number(override.sell_price)
+          : calculateSellingPrice(basePrice, cfg);
+        const isActive =
+          override !== undefined
+            ? Boolean(override.is_active) && Boolean(p.buyer_product_status) && Boolean(p.seller_product_status)
+            : Boolean(p.buyer_product_status) && Boolean(p.seller_product_status);
+        return {
+          buyer_sku_code: p.buyer_sku_code,
+          product_name: override?.is_custom_name ? override.name : p.product_name,
+          image_url: override?.image_url || '',
+          provider_type: 'DIGIFLAZZ',
+          category: p.category,
+          brand: p.brand,
+          type: p.type,
+          base_price: basePrice,
+          sell_price: sellPrice,
+          is_active: isActive,
+          unlimited_stock: Boolean(p.unlimited_stock),
+          stock: Number(p.stock || 0),
+          multi: Boolean(p.multi),
+          start_cut_off: p.start_cut_off || '',
+          end_cut_off: p.end_cut_off || '',
+          desc: p.desc || '',
+        };
+      });
+
+    // Gabungkan produk Manual (non-Digiflazz) untuk game ini
+    for (const mp of dbProducts || []) {
+      if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
+        matchedProducts.push({
+          buyer_sku_code: mp.sku_code,
+          product_name: mp.name,
+          image_url: mp.image_url || '',
+          provider_type: 'MANUAL',
+          category: game.category,
+          brand: game.shortName,
+          type: 'Manual',
+          base_price: Number(mp.base_price || 0),
+          sell_price: Number(mp.sell_price || 0),
+          is_active: Boolean(mp.is_active),
+          unlimited_stock: true,
+          stock: 999,
+          multi: true,
+        });
+      }
+    }
+
+    matchedProducts.sort((a, b) => a.sell_price - b.sell_price);
+
+    return {
+      ...game,
+      thumbnail: dbThumbMap.get(game.id) || game.thumbnail || '',
+      disabled: (cfg.disabledGames || []).includes(game.id),
+      checkSku,
+      autoDetectedCheckSku: autoDetectedSku,
+      customerNoFormat,
+      productCount: matchedProducts.length,
+      products: matchedProducts,
+    };
+  });
+
+  res.json({
+    ok: true,
+    hasCredentials: Boolean(cfg.username && cfg.apiKey),
+    testingMode: Boolean(cfg.testingMode),
+    lastSync: cached?.meta?.fetchedAt || null,
+    totalCachedProducts: prepaidList.length,
+    games,
+  });
+});
+
+// --- Cek ID & Server Game via Digiflazz API ---
+app.post('/api/game/check-id', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const { gameId, userId, zoneId, checkSkuCode, formatOverride, testing } =
+      req.body || {};
+
+    const game = GAMES_CATALOG.find((g) => g.id === gameId);
+    if (!game) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Game tidak ditemukan di katalog.',
+      });
+    }
+
+    if (!userId || !String(userId).trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: `${game.idLabel} wajib diisi.`,
+      });
+    }
+
+    if (game.needsServer && (!zoneId || !String(zoneId).trim())) {
+      return res.status(400).json({
+        ok: false,
+        error: `${game.serverLabel} wajib diisi untuk ${game.shortName}.`,
+      });
+    }
+
+    const username = (cfg.username || '').trim();
+    const apiKey = (cfg.apiKey || '').trim();
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Kredensial API Digiflazz belum dikonfigurasi. Silakan isi Username & API Key di Dashboard Admin > Pengaturan API.',
+      });
+    }
+
+    const cached = (await getPricelistCache('prepaid')) || { data: [] };
+    const prepaidList = Array.isArray(cached.data) ? cached.data : [];
+    const savedGameCfg = cfg.gameCheckSkus?.[game.id] || {};
+    const autoSku = autoDetectCheckSkuForGame(game, prepaidList);
+
+    const isAdminCaller = isValidAdminRequest(req, cfg);
+    const skuUsed = String(
+      (isAdminCaller && checkSkuCode ? checkSkuCode : '') ||
+        savedGameCfg.sku ||
+        autoSku ||
+        game.defaultCheckSku ||
+        ''
+    ).trim();
+
+    if (!skuUsed) {
+      return res.status(400).json({
+        ok: false,
+        error: `SKU Cek Nickname untuk ${game.shortName} belum tersedia.`,
+      });
+    }
+
+    const fmt =
+      (isAdminCaller && formatOverride ? formatOverride : '') ||
+      savedGameCfg.format ||
+      game.customerNoFormat ||
+      'id_only';
+    const customerNo = formatCustomerNo(fmt, userId, zoneId);
+
+    // Cek cache database terlebih dahulu agar tidak berulang kali hit API Digiflazz
+    const forceRefresh = isAdminCaller && Boolean(req.body?.forceRefresh);
+    if (!forceRefresh) {
+      const cachedId = await getGameIdCache(game.id, customerNo);
+      if (cachedId) {
+        return res.json({
+          ok: true,
+          valid: true,
+          pending: false,
+          cached: true,
+          gameId: game.id,
+          gameName: game.name,
+          customerNo,
+          skuUsed: cachedId.skuUsed || skuUsed,
+          refId: 'CACHED',
+          testing: false,
+          nickname: cachedId.nickname || null,
+          status: cachedId.status || 'Sukses',
+          rc: cachedId.rc || '00',
+          message: `${cachedId.message || 'Transaksi Sukses'} (Tersimpan di database)`,
+          sn: cachedId.sn || null,
+          raw: cachedId.raw || null,
+        });
+      }
+    }
+
+    const refId = `CHK-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const useTesting =
+      isAdminCaller && typeof testing === 'boolean' ? testing : Boolean(cfg.testingMode);
+    const txApiKey = useTesting && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
+
+    let upstream = await createTransaction({
+      username,
+      apiKey: txApiKey,
+      buyer_sku_code: skuUsed,
+      customer_no: customerNo,
+      ref_id: refId,
+      testing: useTesting,
+    });
+
+    // Jika masih Pending (rc 03), polling otomatis maks 3x (jeda 1.5 dtk) dengan ref_id yang sama
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const d = upstream.json?.data || {};
+      const st = String(d.status || '').toLowerCase();
+      const rcCode = String(d.rc || '');
+      if (st !== 'pending' && rcCode !== '03') break;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      upstream = await createTransaction({
+        username,
+        apiKey: txApiKey,
+        buyer_sku_code: skuUsed,
+        customer_no: customerNo,
+        ref_id: refId,
+        testing: useTesting,
+      });
+    }
+
+    const data = upstream.json?.data || {};
+    const statusText = String(data.status || '');
+    const rc = String(data.rc || '');
+    const nickname = extractNicknameFromDigiflazz(data);
+    const isSuccess =
+      statusText.toLowerCase() === 'sukses' || rc === '00';
+    const isPending =
+      statusText.toLowerCase() === 'pending' || rc === '03';
+
+    if (isSuccess) {
+      await saveGameIdCache({
+        gameId: game.id,
+        customerNo,
+        nickname,
+        status: statusText || 'Sukses',
+        rc: rc || '00',
+        message: data.message || upstream.json?.message || 'Transaksi Sukses',
+        sn: data.sn || null,
+        skuUsed,
+        raw: upstream.json,
+      });
+    }
+
+    return res.status(upstream.ok ? 200 : upstream.status).json({
+      ok: isSuccess || isPending,
+      valid: isSuccess,
+      pending: isPending,
+      cached: false,
+      gameId: game.id,
+      gameName: game.name,
+      customerNo,
+      skuUsed,
+      refId,
+      testing: useTesting,
+      nickname: nickname || null,
+      status: statusText || (upstream.ok ? 'Unknown' : 'Error'),
+      rc: rc || null,
+      message: data.message || upstream.json?.message || 'Tidak ada pesan dari Digiflazz.',
+      sn: data.sn || null,
+      raw: upstream.json,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal melakukan cek ID ke API Digiflazz: ${err.message}`,
+    });
+  }
+});
+
+// --- Daftar Rekening Transfer Manual Tomsky Shop ---
+app.get('/api/payment-accounts', (_req, res) => {
+  res.json({ ok: true, accounts: PAYMENT_ACCOUNTS });
+});
+
+// --- Helper: Dispatch Idempotent ke Supplier Digiflazz ---
+async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'system') {
+  const locked = await acquireSupplierDispatchLock(refId);
+  if (!locked) {
+    return { skipped: true, reason: 'Order sudah diproses atau status bukan PAID (Idempotency guard).' };
+  }
+
+  const username = (cfg.username || '').trim();
+  const apiKey = (cfg.apiKey || '').trim();
+  const useTesting = Boolean(cfg.testingMode);
+  const txApiKey = useTesting && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
+
+  // Proteksi Keuangan 1: Pastikan harga modal tidak melebihi harga jual
+  const basePrice = Number(locked.base_price || 0);
+  const sellPrice = Number(locked.amount || 0);
+  if (basePrice > 0 && basePrice >= sellPrice) {
+    const updated = await updateTransactionRecord(refId, {
+      flow_status: 'FAILED',
+      order_status: 'FAILED',
+      status: 'Gagal (Proteksi Margin)',
+      message: `Harga modal (${basePrice}) >= harga jual (${sellPrice}). Ditahan otomatis.`,
+    });
+    return { ok: false, transaction: updated, reason: 'MARGIN_NEGATIVE' };
+  }
+
+  // Jika produk bertipe MANUAL (bukan dari Digiflazz), jangan hit API Digiflazz agar tidak error
+  const dbProd = await findProductBySku(locked.buyer_sku_code);
+  if (dbProd && dbProd.provider_type === 'MANUAL') {
+    const updatedManual = await updateTransactionRecord(refId, {
+      flow_status: 'PROCESSING',
+      order_status: 'PROCESSING',
+      status: 'Diproses Manual oleh Admin',
+      message: 'Produk non-Digiflazz — silakan proses manual dan update SN jika sudah selesai.',
+    });
+    await sendTelegramAlert(
+      `📦 <b>ORDER PRODUK MANUAL!</b>\nInvoice: <code>${refId}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>\nHarga: Rp ${Number(locked.amount || 0).toLocaleString('id-ID')}`
+    );
+    return { ok: true, manualFulfillment: true, transaction: updatedManual };
+  }
+
+  // Proteksi Keuangan 2: Cek saldo supplier cukup sebelum hit transaksi
+  const saldoRes = await cekSaldo({ username, apiKey });
+  const supplierSaldo = Number(saldoRes.json?.data?.deposit ?? -1);
+  if (saldoRes.ok && supplierSaldo >= 0 && basePrice > 0 && supplierSaldo < basePrice) {
+    const updated = await updateTransactionRecord(refId, {
+      flow_status: 'FAILED',
+      order_status: 'FAILED',
+      status: 'Gagal (Saldo Supplier Kurang)',
+      message: `Saldo Digiflazz (${supplierSaldo}) tidak cukup untuk modal (${basePrice}).`,
+    });
+    return { ok: false, transaction: updated, reason: 'INSUFFICIENT_SUPPLIER_BALANCE' };
+  }
+
+  const upstream = await createTransaction({
+    username,
+    apiKey: txApiKey,
+    buyer_sku_code: locked.buyer_sku_code,
+    customer_no: locked.target_account,
+    ref_id: locked.provider_ref_id,
+    testing: useTesting,
+  });
+
+  const data = upstream.json?.data || {};
+  const isImmediateFail =
+    !upstream.ok || String(data.status || '').toLowerCase() === 'gagal';
+  const finalStatus = data.status || (upstream.ok ? 'Pending' : 'Gagal');
+  const orderStatus = mapDigiflazzStatusToOrderStatus(finalStatus);
+  const nextFlowStatus =
+    orderStatus === 'SUCCESS'
+      ? 'SUCCESS'
+      : isImmediateFail
+        ? 'FAILED'
+        : 'PROCESSING';
+
+  const updatedTx = await updateTransactionRecord(refId, {
+    flow_status: nextFlowStatus,
+    order_status: orderStatus,
+    status: finalStatus,
+    rc: data.rc || null,
+    message: data.message || upstream.json?.message || '',
+    sn: data.sn || '',
+    buyer_last_saldo: data.buyer_last_saldo ?? null,
+    completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : null,
+    raw: upstream.json,
+  });
+
+  await createAuditLog({
+    actorRole: actorName === 'system' ? 'SYSTEM' : 'ADMIN',
+    actorName,
+    action: 'SUPPLIER_DISPATCHED',
+    targetType: 'ORDER',
+    targetId: refId,
+    oldValue: { flow_status: 'PAID' },
+    newValue: { flow_status: nextFlowStatus, rc: data.rc || null, status: finalStatus },
+  });
+
+  if (nextFlowStatus === 'FAILED') {
+    await sendTelegramAlert(
+      `⚠️ <b>ORDER GAGAL (Digiflazz)</b>\nInvoice: <code>${refId}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>\nPesan: ${data.message || finalStatus}`
+    );
+  }
+
+  return { ok: !isImmediateFail, transaction: updatedTx, raw: upstream.json };
+}
+
+// --- Transaksi Top-Up Buyer (Wajib Login + Harga DB + Transfer Manual / Saldo) ---
+app.post('/api/transaction', async (req, res) => {
+  try {
+    const buyer = await getBuyerFromReq(req);
+    if (!buyer) {
+      return res.status(401).json({
+        ok: false,
+        error: 'Wajib login Buyer terlebih dahulu sebelum membuat pesanan.',
+      });
+    }
+
+    const cfg = await getConfig();
+    const {
+      gameId,
+      buyer_sku_code,
+      userId,
+      zoneId,
+      customerNoOverride,
+      paymentMethod,
+      buyerContact,
+      verifiedNickname,
+    } = req.body || {};
+
+    if (!buyer_sku_code || !String(buyer_sku_code).trim()) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Produk (buyer_sku_code) wajib dipilih.',
+      });
+    }
+
+    const username = (cfg.username || '').trim();
+    const apiKey = (cfg.apiKey || '').trim();
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error:
+          'Kredensial Digiflazz belum diatur oleh Admin. Silakan konfigurasi di Dashboard Admin.',
+      });
+    }
+
+    const game = GAMES_CATALOG.find((g) => g.id === gameId);
+    const savedGameCfg = game ? cfg.gameCheckSkus?.[game.id] || {} : {};
+    const fmt =
+      savedGameCfg.format || (game ? game.customerNoFormat : 'id_only');
+    const customerNo = customerNoOverride
+      ? String(customerNoOverride).trim()
+      : formatCustomerNo(fmt, userId, zoneId);
+
+    if (!customerNo) {
+      return res.status(400).json({
+        ok: false,
+        error: 'ID Tujuan / Nomor Pelanggan wajib diisi.',
+      });
+    }
+
+    // Harga WAJIB diambil dari database / pricelist cache, abaikan harga dari frontend
+    const skuClean = String(buyer_sku_code).trim();
+    const [cached, dbProduct] = await Promise.all([
+      getPricelistCache('prepaid'),
+      findProductBySku(skuClean),
+    ]);
+    const cachedProduct = (cached?.data || []).find(
+      (p) => p.buyer_sku_code === skuClean
+    );
+
+    const basePrice = dbProduct
+      ? Number(dbProduct.base_price)
+      : cachedProduct
+        ? Number(cachedProduct.price) || 0
+        : 0;
+    const sellPrice = dbProduct
+      ? Number(dbProduct.sell_price)
+      : cachedProduct
+        ? calculateSellingPrice(basePrice, cfg)
+        : 0;
+
+    if (!sellPrice || sellPrice <= 0) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Produk tidak ditemukan atau belum disinkronkan oleh Admin.',
+      });
+    }
+    if (basePrice >= sellPrice) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Produk sedang dalam penyesuaian margin harga. Silakan pilih produk lain.',
+      });
+    }
+
+    const cleanMethod = String(paymentMethod || 'BCA').trim().toUpperCase();
+    const refId = `TRX-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const useTesting = Boolean(cfg.testingMode);
+
+    // Opsi A: Bayar pakai Saldo Buyer (Instan)
+    if (cleanMethod === 'SALDO_BUYER') {
+      if (Number(buyer.balance || 0) < sellPrice) {
+        return res.status(400).json({
+          ok: false,
+          error: `Saldo Buyer tidak cukup (Saldo: Rp ${Number(buyer.balance || 0).toLocaleString('id-ID')}, Harga: Rp ${sellPrice.toLocaleString('id-ID')}).`,
+        });
+      }
+      const deducted = await deductBuyerBalanceIfEnough(buyer.id, sellPrice);
+      if (!deducted) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Saldo Buyer tidak cukup untuk memproses transaksi ini.',
+        });
+      }
+
+      await createTransactionRecord({
+        invoice_number: refId,
+        user_id: buyer.id,
+        product_id: dbProduct ? dbProduct.id : null,
+        target_account: customerNo,
+        amount: sellPrice,
+        total_transfer: sellPrice,
+        unique_code: 0,
+        payment_method: 'SALDO_BUYER',
+        payment_status: 'PAID',
+        order_status: 'WAITING',
+        flow_status: 'PAID',
+        paid_at: new Date(),
+        provider_ref_id: refId,
+        buyerUsername: buyer.username,
+        gameId: gameId || null,
+        gameName: game ? game.name : cachedProduct?.brand || 'Produk Digital',
+        buyer_sku_code: skuClean,
+        product_name: dbProduct?.name || cachedProduct?.product_name || skuClean,
+        verifiedNickname: verifiedNickname || null,
+        paidWithWallet: true,
+        buyerContact: buyerContact || buyer.whatsapp || '',
+        base_price: basePrice,
+        status: 'Dibayar (Memproses)',
+        testing: useTesting,
+      });
+
+      const dispatched = await dispatchOrderToDigiflazzIdempotent(refId, cfg, buyer.username);
+      if (!dispatched.ok) {
+        await adjustBuyerBalance(buyer.id, sellPrice);
+      }
+
+      return res.json({
+        ok: Boolean(dispatched.ok),
+        manualPayment: false,
+        transaction: dispatched.transaction,
+        raw: dispatched.raw || null,
+      });
+    }
+
+    // Opsi B: Transfer Manual (BRI, BCA, MANDIRI, BNI, OVO, DANA, GOPAY)
+    const bankAccount =
+      PAYMENT_ACCOUNTS.find((a) => a.code === cleanMethod) || PAYMENT_ACCOUNTS[0];
+
+    await expireStaleBuyerOrders(buyer.id);
+    const pendingCount = await countPendingManualOrders(buyer.id);
+    if (pendingCount >= 3) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Maksimal 3 pesanan menunggu pembayaran/verifikasi. Selesaikan pesanan sebelumnya terlebih dahulu.',
+      });
+    }
+
+    const uniqueCode = crypto.randomInt(101, 999);
+    const totalTransfer = sellPrice + uniqueCode;
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    const isNewUser =
+      Date.now() - new Date(buyer.createdAt).getTime() < 24 * 60 * 60 * 1000;
+
+    const txRecord = await createTransactionRecord({
+      invoice_number: refId,
+      user_id: buyer.id,
+      product_id: dbProduct ? dbProduct.id : null,
+      target_account: customerNo,
+      amount: sellPrice,
+      unique_code: uniqueCode,
+      total_transfer: totalTransfer,
+      bank_channel: bankAccount.code,
+      payment_method: bankAccount.code,
+      payment_status: 'PENDING',
+      order_status: 'WAITING',
+      flow_status: 'PENDING_PAYMENT',
+      needs_extra_review: totalTransfer >= 500000 || isNewUser,
+      expires_at: expiresAt,
+      provider_ref_id: refId,
+      buyerUsername: buyer.username,
+      gameId: gameId || null,
+      gameName: game ? game.name : cachedProduct?.brand || 'Produk Digital',
+      buyer_sku_code: skuClean,
+      product_name: dbProduct?.name || cachedProduct?.product_name || skuClean,
+      verifiedNickname: verifiedNickname || null,
+      paidWithWallet: false,
+      buyerContact: buyerContact || buyer.whatsapp || '',
+      base_price: basePrice,
+      status: 'Menunggu Pembayaran',
+      testing: useTesting,
+    });
+
+    return res.status(201).json({
+      ok: true,
+      manualPayment: true,
+      paymentAccount: bankAccount,
+      transaction: txRecord,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal membuat pesanan: ${err.message}`,
+    });
+  }
+});
+
+// --- Upload Bukti Transfer Manual (Buyer Only, Magic-Bytes JPG/PNG, Max 2MB, Anti-Duplikat SHA-256) ---
+const proofUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+});
+
+function detectImageMime(buf) {
+  if (!buf || buf.length < 4) return null;
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  return null;
+}
+
+app.post('/api/orders/:refId/upload-proof', proofUpload.single('proof'), async (req, res) => {
+  try {
+    const buyer = await getBuyerFromReq(req);
+    if (!buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login Buyer terlebih dahulu.' });
+    }
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ ok: false, error: 'File bukti transfer wajib diupload.' });
+    }
+
+    const mime = detectImageMime(req.file.buffer);
+    if (!mime) {
+      return res.status(400).json({ ok: false, error: 'Format file harus gambar JPG atau PNG asli.' });
+    }
+
+    const proofSha256 = crypto.createHash('sha256').update(req.file.buffer).digest('hex');
+    const proofData = `data:${mime};base64,${req.file.buffer.toString('base64')}`;
+
+    const result = await saveOrderProof({
+      refId: req.params.refId,
+      userId: buyer.id,
+      proofMime: mime,
+      proofData,
+      proofSha256,
+    });
+
+    if (result.error === 'DUPLICATE_PROOF') {
+      return res.status(409).json({
+        ok: false,
+        error: 'Bukti transfer ini sudah pernah dipakai pada order lain.',
+      });
+    }
+    if (result.error === 'NOT_FOUND') {
+      return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+    if (result.error === 'EXPIRED') {
+      return res.status(400).json({ ok: false, error: 'Batas waktu transfer (30 menit) sudah habis.' });
+    }
+    if (result.error) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order tidak dapat menerima bukti bayar (status: ${result.status || result.error}).`,
+      });
+    }
+
+    await sendTelegramAlert(
+      `🔔 <b>BUKTI BAYAR BARU!</b>\nInvoice: <code>${result.order.ref_id}</code>\nBuyer: @${buyer.username}\nProduk: ${result.order.product_name}\nTotal Transfer: <b>Rp ${Number(result.order.total_transfer || result.order.sell_price).toLocaleString('id-ID')}</b>\nBank: ${result.order.bank_channel || result.order.payment_method}\n\nSilakan cek mutasi dan Konfirmasi/Tolak di Dashboard Admin.`
+    );
+
+    return res.json({
+      ok: true,
+      message: 'Bukti transfer diterima. Menunggu verifikasi mutasi oleh Admin.',
+      transaction: result.order,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal upload bukti: ${err.message}` });
+  }
+});
+
+// --- Admin: Verifikasi Transfer Manual, Bukti Bayar, Audit Log & Laporan Harian ---
+app.get('/api/admin/orders/:refId/proof', requireAdminToken, async (req, res) => {
+  const row = await getOrderProofRaw(req.params.refId);
+  if (!row || !row.proof_data) {
+    return res.status(404).json({ ok: false, error: 'Bukti transfer belum tersedia.' });
+  }
+  return res.json({ ok: true, ref_id: row.provider_ref_id, proofData: row.proof_data });
+});
+
+app.post('/api/admin/orders/:refId/confirm', requireAdminToken, async (req, res) => {
+  try {
+    const bankMutationRef = String(req.body?.bankMutationRef || '').trim();
+    if (!bankMutationRef) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Nomor referensi mutasi bank/e-wallet wajib diisi.',
+      });
+    }
+
+    const confirmRes = await adminConfirmPaymentAtomic({
+      refId: req.params.refId,
+      bankMutationRef,
+      adminUsername: req.admin.username,
+      ipAddress: req.ip,
+    });
+
+    if (confirmRes.error === 'DUPLICATE_MUTATION') {
+      return res.status(409).json({
+        ok: false,
+        error: 'Nomor mutasi ini sudah pernah dipakai untuk order lain!',
+      });
+    }
+    if (confirmRes.error === 'NOT_FOUND') {
+      return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+    if (confirmRes.error) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order tidak bisa dikonfirmasi (status saat ini: ${confirmRes.status || confirmRes.error}).`,
+      });
+    }
+
+    const cfg = await getConfig();
+    const dispatched = await dispatchOrderToDigiflazzIdempotent(
+      confirmRes.order.provider_ref_id,
+      cfg,
+      req.admin.username
+    );
+
+    return res.json({
+      ok: true,
+      message: 'Pembayaran terkonfirmasi & order diproses ke Digiflazz.',
+      transaction: dispatched.transaction || confirmRes.order,
+      dispatched,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal konfirmasi: ${err.message}` });
+  }
+});
+
+app.post('/api/admin/orders/:refId/reject', requireAdminToken, async (req, res) => {
+  const reason = String(req.body?.reason || '').trim() || 'Mutasi tidak ditemukan / bukti tidak valid';
+  const rej = await adminRejectPaymentAtomic({
+    refId: req.params.refId,
+    reason,
+    adminUsername: req.admin.username,
+    ipAddress: req.ip,
+  });
+  if (rej.error === 'NOT_FOUND') {
+    return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+  }
+  if (rej.error) {
+    return res.status(409).json({
+      ok: false,
+      error: `Order tidak bisa ditolak (status: ${rej.status || rej.error}).`,
+    });
+  }
+  return res.json({ ok: true, message: 'Pembayaran ditolak.', transaction: rej.order });
+});
+
+app.get('/api/admin/audit-logs', requireAdminToken, async (_req, res) => {
+  const logs = await listAuditLogs();
+  return res.json({ ok: true, logs });
+});
+
+app.get('/api/admin/reports/daily', requireAdminToken, async (_req, res) => {
+  const report = await getDailyReport();
+  return res.json({ ok: true, report });
+});
+
+// --- Cek Status Transaksi (Hanya Admin atau Pemilik Order) ---
+app.post('/api/transaction/status', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login untuk cek status transaksi.' });
+    }
+
+    const { ref_id } = req.body || {};
+    if (!ref_id) {
+      return res.status(400).json({ ok: false, error: 'ref_id wajib diisi.' });
+    }
+
+    const tx = await findTransactionByRefId(ref_id);
+    if (!tx || (!isAdmin && tx.user_id !== buyer.id)) {
+      return res.status(404).json({
+        ok: false,
+        error: `Transaksi dengan ref_id ${ref_id} tidak ditemukan.`,
+      });
+    }
+    const username = (cfg.username || '').trim();
+    const apiKey = (cfg.apiKey || '').trim();
+    if (!username || !apiKey) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Kredensial Digiflazz belum diatur.',
+      });
+    }
+
+    const upstream = await createTransaction({
+      username,
+      apiKey,
+      buyer_sku_code: tx.buyer_sku_code,
+      customer_no: tx.customer_no,
+      ref_id: tx.ref_id,
+      testing: Boolean(tx.testing),
+    });
+
+    const data = upstream.json?.data || {};
+    const nextStatus = data.status || tx.status;
+    const updatedTx = await updateTransactionRecord(tx.provider_ref_id, {
+      status: nextStatus,
+      order_status: mapDigiflazzStatusToOrderStatus(nextStatus),
+      rc: data.rc || tx.rc,
+      message: data.message || tx.message,
+      sn: data.sn || tx.sn,
+      buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+      raw: upstream.json,
+    });
+
+    return res.json({
+      ok: true,
+      transaction: updatedTx,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal cek status transaksi: ${err.message}`,
+    });
+  }
+});
+
+// --- Daftar Semua Transaksi (Admin Only!) ---
+app.get('/api/transactions', requireAdminToken, async (req, res) => {
+  const refId = req.query.ref_id ? String(req.query.ref_id).trim() : '';
+  const list = await listTransactions({ refId: refId || undefined });
+  return res.json({ ok: true, data: list });
+});
+
+// --- Webhook Receiver (Digiflazz POST /webhook/digiflazz) ---
+async function handleIncomingWebhook(req, res) {
+  const cfg = await getConfig();
+  const secret = (cfg.webhookSecret || '').trim();
+
+  const eventHeader = req.get('X-Digiflazz-Event') || 'unknown';
+  const signatureHeader = req.get('X-Hub-Signature') || '';
+  const userAgent = req.get('User-Agent') || 'unknown';
+
+  const rawBody = req.rawBody
+    ? req.rawBody.toString('utf8')
+    : JSON.stringify(req.body || {});
+
+  let signatureStatus = 'no_secret';
+  if (secret) {
+    const hmac = crypto
+      .createHmac('sha1', secret)
+      .update(rawBody)
+      .digest('hex');
+    const expectedSignature = `sha1=${hmac}`;
+    signatureStatus =
+      signatureHeader && signatureHeader === expectedSignature
+        ? 'valid'
+        : 'invalid';
+  }
+
+  if (signatureStatus === 'invalid') {
+    return res.status(401).json({
+      status: 'rejected',
+      error: 'Invalid X-Hub-Signature',
+    });
+  }
+
+  let txType = 'Lainnya';
+  if (userAgent.includes('Digiflazz-Pasca-Hookshot')) {
+    txType = 'Pascabayar';
+  } else if (userAgent.includes('Digiflazz-Hotel-Hookshot')) {
+    txType = 'Hotel';
+  } else if (userAgent.includes('Digiflazz-Hookshot')) {
+    txType = 'Prabayar';
+  } else if (req.body && req.body.hook_id && req.body.sed) {
+    txType = 'Ping';
+  }
+
+  const record = await createWebhookLog({
+    id: crypto.randomUUID(),
+    event: eventHeader,
+    txType,
+    userAgent,
+    signatureHeader: signatureHeader || null,
+    signatureStatus,
+    headers: {
+      'x-digiflazz-event': eventHeader,
+      'x-hub-signature': signatureHeader || null,
+      'user-agent': userAgent,
+      'content-type': req.get('Content-Type') || null,
+    },
+    payload: req.body || {},
+  });
+
+  // Sync matching transaction if ref_id is present (jangan pernah mundurkan status SUCCESS)
+  const d = req.body?.data;
+  if (d && d.ref_id) {
+    const existingTx = await findTransactionByRefId(d.ref_id);
+    if (existingTx && existingTx.flow_status !== 'SUCCESS') {
+      const nextStatus = d.status || existingTx.status;
+      const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
+      const nextFlowStatus =
+        mappedOrderStatus === 'SUCCESS'
+          ? 'SUCCESS'
+          : mappedOrderStatus === 'FAILED'
+            ? 'FAILED'
+            : existingTx.flow_status;
+      await updateTransactionRecord(existingTx.provider_ref_id, {
+        flow_status: nextFlowStatus,
+        status: nextStatus,
+        order_status: mappedOrderStatus,
+        rc: d.rc || existingTx.rc,
+        message: d.message || existingTx.message,
+        sn: d.sn || existingTx.sn,
+        buyer_last_saldo: d.buyer_last_saldo ?? existingTx.buyer_last_saldo,
+        completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : existingTx.completed_at,
+      });
+    }
+  }
+
+  broadcastWebhook(record);
+
+  return res.status(200).json({
+    status: 'received',
+    id: record.id,
+    signatureStatus,
+    event: eventHeader,
+  });
+}
+
+app.post('/webhook/digiflazz', handleIncomingWebhook);
+app.post('/api/webhook', handleIncomingWebhook);
+
+app.get('/api/webhooks', requireAdminToken, async (_req, res) => {
+  const list = await listWebhooks();
+  res.json({ ok: true, data: list });
+});
+
+app.delete('/api/webhooks', requireAdminToken, async (_req, res) => {
+  await clearWebhooks();
+  res.json({ ok: true, message: 'Log webhook dibersihkan.' });
+});
+
+app.get('/api/webhooks/stream', requireAdminToken, (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  if (res.flushHeaders) res.flushHeaders();
+
+  res.write(`data: ${JSON.stringify({ type: 'connected' })}\n\n`);
+  sseClients.add(res);
+
+  req.on('close', () => {
+    sseClients.delete(res);
+  });
+});
+
+app.post('/api/webhooks/simulate', requireAdminToken, async (req, res) => {
+  const kind = req.body?.kind || 'prepaid';
+  const cfg = await getConfig();
+  const secret = (req.body?.secret ?? cfg.webhookSecret ?? '').trim();
+
+  let samplePayload;
+  let userAgent = 'Digiflazz-Hookshot';
+  let eventName = 'create';
+
+  if (kind === 'pasca') {
+    userAgent = 'Digiflazz-Pasca-Hookshot';
+    eventName = 'update';
+    samplePayload = {
+      data: {
+        ref_id: String(Math.floor(1000000000 + Math.random() * 900000000)),
+        customer_no: '530000000000',
+        customer_name: 'SUBSCRIBER TEST',
+        buyer_sku_code: 'plnpasca',
+        admin: 2750,
+        message: 'Transaksi Sukses',
+        status: 'Sukses',
+        rc: '00',
+        sn: crypto.randomBytes(16).toString('hex').toUpperCase(),
+        periode: '202612',
+        buyer_last_saldo: 326719460,
+        price: 300950,
+        selling_price: 302750,
+      },
+    };
+  } else if (kind === 'ping') {
+    userAgent = 'Digiflazz-Hookshot';
+    eventName = 'ping';
+    samplePayload = {
+      sed: crypto.randomBytes(5).toString('hex'),
+      hook_id: 'sim11aaabbb',
+      hook: {
+        url: '/webhook/digiflazz',
+        secret: secret || 'none',
+        type: 'application/json',
+        status: 1,
+      },
+    };
+  } else {
+    userAgent = 'Digiflazz-Hookshot';
+    eventName = 'create';
+    samplePayload = {
+      data: {
+        ref_id: String(Math.floor(10000000 + Math.random() * 89999999)),
+        customer_no: '1234567892134',
+        buyer_sku_code: 'ml86',
+        message: 'Sukses',
+        status: 'Sukses',
+        rc: '00',
+        buyer_last_saldo: 15420500,
+        sn: 'PLAYER_PRO / ' + Date.now(),
+        price: 21500,
+      },
+    };
+  }
+
+  const rawBody = JSON.stringify(samplePayload);
+  req.rawBody = Buffer.from(rawBody, 'utf8');
+  req.body = samplePayload;
+  req.headers['x-digiflazz-event'] = eventName;
+  req.headers['user-agent'] = userAgent;
+  if (secret) {
+    const sig = crypto
+      .createHmac('sha1', secret)
+      .update(rawBody)
+      .digest('hex');
+    req.headers['x-hub-signature'] = `sha1=${sig}`;
+  } else {
+    delete req.headers['x-hub-signature'];
+  }
+
+  return handleIncomingWebhook(req, res);
+});
+
+app.post('/api/webhooks/ping-digiflazz', requireAdminToken, async (req, res) => {
+  const hookId = (req.body?.hookId || '').trim();
+  if (!hookId) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Webhook ID wajib diisi (contoh: 11aaabbb).',
+    });
+  }
+  const url = `https://api.digiflazz.com/v1/report/hooks/${encodeURIComponent(
+    hookId
+  )}/pings`;
+  try {
+    const upstreamRes = await fetch(url, { method: 'POST' });
+    const text = await upstreamRes.text();
+    let parsed = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // keep raw
+    }
+    return res.status(upstreamRes.ok ? 200 : upstreamRes.status).json({
+      ok: upstreamRes.ok,
+      status: upstreamRes.status,
+      endpoint: url,
+      response: parsed,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: `Gagal menghubungi endpoint Ping Digiflazz: ${err.message}`,
+    });
+  }
+});
+
+module.exports = app;

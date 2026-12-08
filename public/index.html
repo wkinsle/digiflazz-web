@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomsky Shop — Top-Up Game Instan &amp; Terpercaya</title>
+  <meta name="description" content="Tomsky Shop — Top-up game online cepat, aman, dan terpercaya 24/7." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="icon" type="image/png" href="/images/logo.png" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand" id="brand-home" role="button" tabindex="0">
+        <div class="brand-mark" aria-hidden="true">
+          <span>🎮</span>
+          <img src="/images/logo.png" alt="Logo" onload="this.previousElementSibling.style.display='none'" onerror="this.style.display='none'" />
+        </div>
+        <div class="brand-text">
+          <h1>Tomsky Shop</h1>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" aria-label="Navigasi Utama">
+        <button type="button" class="nav-tab active" data-view="buyer">
+          Beranda
+        </button>
+        <button type="button" class="nav-tab" id="nav-my-history" data-view="buyerpanel" hidden>
+          Riwayat Saya
+        </button>
+      </nav>
+
+      <div class="status-cluster">
+        <button type="button" id="buyer-wallet-pill" class="badge-wallet" style="cursor:pointer;" title="Klik untuk Isi Saldo" hidden>Saldo: Rp 0</button>
+        <span id="testing-mode-badge" class="badge-testing" hidden></span>
+        <div id="cred-status-pill" hidden><span id="cred-status-text"></span></div>
+
+        <div class="user-menu-wrap" id="auth-menu-wrap">
+          <button type="button" id="btn-auth-menu" class="btn btn-primary btn-sm" aria-expanded="false">
+            Masuk &#9662;
+          </button>
+          <div class="user-dropdown" id="auth-dropdown" hidden>
+            <button type="button" class="user-dd-item" id="dd-auth-login">
+              <span>&#128273;</span> Masuk (Login)
+            </button>
+            <button type="button" class="user-dd-item" id="dd-auth-register">
+              <span>&#10133;</span> Daftar Akun Baru
+            </button>
+          </div>
+        </div>
+
+        <div class="user-menu-wrap" id="user-menu-wrap" hidden>
+          <button type="button" id="btn-user-menu" class="user-pill-btn" aria-expanded="false">
+            <span class="user-pill-ico">&#128100;</span>
+            <span id="user-pill-name">Akun</span>
+            <span class="user-pill-caret">&#9662;</span>
+          </button>
+          <div class="user-dropdown" id="user-dropdown" hidden>
+            <div class="user-dd-head">
+              <span class="user-pill-ico">&#128100;</span>
+              <div>
+                <strong id="dd-user-name">Nama</strong>
+                <small id="dd-user-sub">@username</small>
+              </div>
+            </div>
+            <div class="user-dd-sep"></div>
+            <button type="button" class="user-dd-item" id="dd-btn-profile">
+              <span>&#9881;</span> Edit Profil &amp; Saldo
+            </button>
+            <button type="button" class="user-dd-item" id="dd-btn-admin" hidden>
+              <span>&#128737;</span> Dashboard Admin
+            </button>
+            <div class="user-dd-sep"></div>
+            <button type="button" class="user-dd-item danger" id="dd-btn-logout">
+              <span>&#10162;</span> Logout
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- ==================== VIEW 1: BUYER STOREFRONT ==================== -->
+    <section id="view-buyer" class="view-section active">
+      <!-- Catalog Landing -->
+      <div id="buyer-catalog-view">
+        <div class="hero-grid">
+          <div class="hero-banner">
+            <img class="hero-bg-img" src="/images/hero-banner.jpg" alt="" onerror="this.style.display='none'" />
+            <div class="hero-copy">
+              <span class="hero-eyebrow">TOPUP INSTAN 24/7</span>
+              <h2 id="hero-headline">Masuk untuk mulai top up!</h2>
+              <p>
+                Top-up game cepat, aman, dan cek ID &amp; nickname otomatis langsung dari server.
+              </p>
+              <div class="hero-actions-row">
+                <button type="button" id="btn-hero-login" class="btn btn-primary">Login Sekarang</button>
+                <div class="hero-search-box">
+                  <input type="search" id="buyer-search-input" placeholder="Cari game favoritmu..." />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="hero-side-card">
+            <div class="hero-side-head">
+              <span class="hero-side-badge">LAYANAN KILAT 24/7</span>
+              <h3>Top-Up Tanpa Ribet</h3>
+            </div>
+            <ul class="hero-feature-list">
+              <li>
+                <span class="feat-dot"></span>
+                <div>
+                  <strong>Proses Instan 1–3 Detik</strong>
+                  <small>Top-up otomatis masuk ke akun game</small>
+                </div>
+              </li>
+              <li>
+                <span class="feat-dot"></span>
+                <div>
+                  <strong>Cek Nickname Otomatis</strong>
+                  <small>Validasi ID &amp; Server sebelum bayar</small>
+                </div>
+              </li>
+              <li>
+                <span class="feat-dot"></span>
+                <div>
+                  <strong>Pembayaran Lengkap</strong>
+                  <small>QRIS, E-Wallet, Transfer Bank &amp; Saldo</small>
+                </div>
+              </li>
+            </ul>
+          </aside>
+        </div>
+
+        <div id="buyer-no-cred-alert" class="alert-banner" hidden style="display:none !important;">
+          <div>
+            <strong>Layanan sedang disiapkan.</strong>
+          </div>
+          <button type="button" id="btn-buyer-goto-admin" hidden></button>
+        </div>
+
+        <div class="category-pills" id="buyer-category-pills">
+          <button type="button" class="cat-pill active" data-cat="ALL">Semua</button>
+          <button type="button" class="cat-pill" data-cat="MOBA">MOBA</button>
+          <button type="button" class="cat-pill" data-cat="Battle Royale">Battle Royale</button>
+          <button type="button" class="cat-pill" data-cat="RPG">RPG</button>
+          <button type="button" class="cat-pill" data-cat="FPS">FPS</button>
+          <button type="button" class="cat-pill" data-cat="Voucher & Lainnya">Voucher &amp; Lainnya</button>
+        </div>
+
+        <div class="section-heading">
+          <h3>&#128293; Paling Banyak Dicari</h3>
+        </div>
+
+        <div id="games-grid" class="games-grid">
+          <!-- Rendered by app.js -->
+        </div>
+      </div>
+
+      <!-- Selected Game Order & ID Checker Workspace -->
+      <div id="buyer-order-view" hidden>
+        <div class="order-topbar">
+          <button type="button" id="btn-back-catalog" class="btn btn-ghost btn-sm">
+            &larr; Kembali ke Katalog Game
+          </button>
+          <div class="order-game-title" id="order-game-header"></div>
+        </div>
+
+        <div class="order-layout">
+          <!-- Left Column: Account Input + ID Check + Payment -->
+          <div class="order-left">
+            <div class="panel">
+              <div class="step-header">
+                <span class="step-num">1</span>
+                <div>
+                  <h3>Masukkan ID Akun &amp; Cek Server</h3>
+                  <p class="panel-subtitle" id="order-helper-text"></p>
+                </div>
+              </div>
+
+              <form id="check-id-form" class="stack-form">
+                <div class="id-fields-row">
+                  <div class="field">
+                    <label for="order-user-id" id="order-id-label">User ID</label>
+                    <input type="text" id="order-user-id" required placeholder="Masukkan ID" />
+                  </div>
+                  <div class="field" id="order-server-field">
+                    <label for="order-zone-id" id="order-server-label">Zone / Server ID</label>
+                    <input type="text" id="order-zone-id" placeholder="Server ID" />
+                    <select id="order-zone-select" hidden></select>
+                  </div>
+                </div>
+
+                <div class="check-id-actions">
+                  <button type="submit" id="btn-check-game-id" class="btn btn-secondary">
+                    Cek Nickname
+                  </button>
+                  <span class="sku-hint" id="order-check-sku-hint" hidden></span>
+                </div>
+              </form>
+
+              <div id="check-id-result" class="id-result-box" hidden>
+                <div class="id-result-main">
+                  <div>
+                    <span class="id-result-label">Hasil Pengecekan Akun</span>
+                    <div class="id-result-nick" id="id-result-nick">-</div>
+                    <div class="id-result-meta" id="id-result-meta"></div>
+                  </div>
+                  <span id="id-result-badge" class="status-tag">Pending</span>
+                </div>
+                <details class="raw-details" hidden>
+                  <summary>Detail</summary>
+                  <pre id="id-result-raw"></pre>
+                </details>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="step-header">
+                <span class="step-num">3</span>
+                <div>
+                  <h3>Metode Pembayaran &amp; Checkout</h3>
+                  <p class="panel-subtitle">Pilih metode pembayaran dan konfirmasi pesanan Anda.</p>
+                </div>
+              </div>
+
+              <div class="payment-methods" id="payment-methods">
+                <button type="button" class="pay-card active" data-pay="QRIS">QRIS (Semua E-Wallet)</button>
+                <button type="button" class="pay-card" data-pay="BCA">Transfer BCA</button>
+                <button type="button" class="pay-card" data-pay="BRI">Transfer BRI</button>
+                <button type="button" class="pay-card" data-pay="MANDIRI">Transfer Mandiri</button>
+                <button type="button" class="pay-card" data-pay="BNI">Transfer BNI</button>
+                <button type="button" class="pay-card" data-pay="OVO">OVO</button>
+                <button type="button" class="pay-card" data-pay="DANA">DANA</button>
+                <button type="button" class="pay-card" data-pay="GOPAY">GoPay</button>
+                <button type="button" class="pay-card" data-pay="SALDO_BUYER" id="pay-saldo-buyer">Saldo Tomsky</button>
+              </div>
+
+              <div class="field" style="margin-top: 12px;">
+                <label for="order-contact">No. WhatsApp / Email <span class="opt">Opsional</span></label>
+                <input type="text" id="order-contact" placeholder="Contoh: 081234567890" />
+              </div>
+
+              <div class="checkout-summary" id="checkout-summary">
+                <div class="sum-row"><span>Game</span><strong id="sum-game">-</strong></div>
+                <div class="sum-row"><span>Produk</span><strong id="sum-product">Belum dipilih</strong></div>
+                <div class="sum-row"><span>ID Tujuan</span><strong id="sum-target">-</strong></div>
+                <div class="sum-row"><span>Nickname</span><strong id="sum-nick">-</strong></div>
+                <div class="sum-row sum-total"><span>Total Bayar</span><strong id="sum-price">Rp 0</strong></div>
+              </div>
+
+              <button type="button" id="btn-submit-order" class="btn btn-primary btn-block" disabled>
+                Beli Sekarang
+              </button>
+            </div>
+          </div>
+
+          <!-- Right Column: Product Selection -->
+          <div class="order-right">
+            <div class="panel">
+              <div class="step-header">
+                <span class="step-num">2</span>
+                <div>
+                  <h3>Pilih Nominal Top-Up</h3>
+                  <p class="panel-subtitle" id="order-products-subtitle">Pilih nominal diamond atau item yang ingin dibeli.</p>
+                </div>
+              </div>
+
+              <div class="field" style="margin-bottom: 12px;">
+                <input type="search" id="order-product-search" placeholder="Filter nominal (contoh: 86 Diamond, Weekly Pass)..." />
+              </div>
+
+              <div id="order-products-empty" class="empty-state" hidden>
+                <p>Produk untuk game ini sedang kosong. Silakan pilih game lain.</p>
+                <button type="button" id="btn-empty-goto-admin" hidden></button>
+              </div>
+
+              <div id="order-products-grid" class="products-grid">
+                <!-- Rendered by app.js -->
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 1B: BUYER PANEL ==================== -->
+    <section id="view-buyerpanel" class="view-section">
+      <!-- Buyer Auth (Login / Register Terpisah) -->
+      <div id="buyer-auth-screen" class="auth-single-wrap">
+        <div class="panel auth-card" id="buyer-login-card">
+          <h3>Masuk ke Tomsky Shop</h3>
+          <p class="panel-subtitle">Masuk untuk melanjutkan top-up, isi saldo, dan pantau pesanan Anda.</p>
+          <form id="buyer-login-form" class="stack-form" style="margin-top: 16px;">
+            <div class="field">
+              <label for="buyer-login-username">Username</label>
+              <input type="text" id="buyer-login-username" placeholder="Masukkan username Anda" required />
+            </div>
+            <div class="field">
+              <label for="buyer-login-password">Password</label>
+              <input type="password" id="buyer-login-password" placeholder="Masukkan password" required />
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="buyer-remember-me" checked />
+              <span>Tetap login (Simpan sesi selama 30 hari)</span>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block">Masuk</button>
+          </form>
+          <div id="google-signin-login-wrap" style="margin-top: 14px;" hidden>
+            <div style="text-align:center;font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">atau masuk cepat dengan</div>
+            <div id="google-signin-login-box" style="display:flex;justify-content:center;"></div>
+          </div>
+          <p class="auth-switch-text">
+            Belum punya akun? <a href="#/register" id="link-goto-register">Daftar sekarang</a>
+          </p>
+        </div>
+
+        <div class="panel auth-card" id="buyer-register-card" hidden>
+          <h3>Daftar Akun Baru</h3>
+          <p class="panel-subtitle">Buat akun gratis untuk menikmati Saldo Tomsky dan checkout instan.</p>
+          <form id="buyer-register-form" class="stack-form" style="margin-top: 16px;">
+            <div class="field">
+              <label for="buyer-reg-name">Nama Lengkap</label>
+              <input type="text" id="buyer-reg-name" placeholder="Contoh: Budi Santoso" required />
+            </div>
+            <div class="field">
+              <label for="buyer-reg-username">Username</label>
+              <input type="text" id="buyer-reg-username" placeholder="Contoh: budigaming" required />
+            </div>
+            <div class="field">
+              <label for="buyer-reg-wa">No. WhatsApp <span class="opt">Wajib untuk verifikasi</span></label>
+              <input type="text" id="buyer-reg-wa" placeholder="081234567890" required />
+            </div>
+            <div class="field">
+              <label for="buyer-reg-password">Password</label>
+              <input type="password" id="buyer-reg-password" placeholder="Minimal 6 karakter" minlength="6" required />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Daftar Sekarang</button>
+          </form>
+          <div id="google-signin-register-wrap" style="margin-top: 14px;" hidden>
+            <div style="text-align:center;font-size:0.78rem;color:var(--text-muted);margin-bottom:8px;">atau daftar cepat dengan</div>
+            <div id="google-signin-register-box" style="display:flex;justify-content:center;"></div>
+          </div>
+          <p class="auth-switch-text">
+            Sudah punya akun? <a href="#/login" id="link-goto-login">Masuk di sini</a>
+          </p>
+        </div>
+      </div>
+
+      <!-- Buyer Logged-in Dashboard -->
+      <div id="buyer-dashboard-content" hidden>
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Akun Buyer</span>
+            <strong class="stat-value" id="bp-name">-</strong>
+            <span class="stat-sub" id="bp-username">@-</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Saldo Tomsky Wallet</span>
+            <strong class="stat-value" style="color: #38bdf8;" id="bp-balance">Rp 0</strong>
+            <span class="stat-sub">Dapat digunakan untuk bayar top-up instan</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Total Top-Up Saya</span>
+            <strong class="stat-value" id="bp-total-tx">0</strong>
+            <div style="margin-top: 8px; display: flex; gap: 8px;">
+              <button type="button" id="btn-bp-refresh" class="btn btn-ghost btn-xs">Refresh</button>
+              <button type="button" id="btn-bp-logout" class="btn btn-ghost btn-xs">Keluar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-grid">
+          <!-- Isi Saldo Form -->
+          <div class="panel">
+            <h3>Isi Saldo Buyer (Deposit)</h3>
+            <p class="panel-subtitle">Ajukan pengisian saldo wallet. Saldo akan masuk setelah disetujui Admin.</p>
+
+            <div class="deposit-presets" id="deposit-presets">
+              <button type="button" class="pay-card preset-amt" data-amt="10000">Rp 10.000</button>
+              <button type="button" class="pay-card preset-amt" data-amt="25000">Rp 25.000</button>
+              <button type="button" class="pay-card preset-amt" data-amt="50000">Rp 50.000</button>
+              <button type="button" class="pay-card preset-amt" data-amt="100000">Rp 100.000</button>
+              <button type="button" class="pay-card preset-amt" data-amt="250000">Rp 250.000</button>
+              <button type="button" class="pay-card preset-amt" data-amt="500000">Rp 500.000</button>
+            </div>
+
+            <form id="buyer-deposit-form" class="stack-form" style="margin-top: 12px;">
+              <div class="field">
+                <label for="bp-deposit-amount">Nominal Isi Saldo (Rp)</label>
+                <input type="number" id="bp-deposit-amount" min="5000" step="1000" value="50000" required />
+              </div>
+              <div class="field">
+                <label for="bp-deposit-method">Metode Transfer</label>
+                <select id="bp-deposit-method">
+                  <option value="QRIS">QRIS (Semua E-Wallet &amp; M-Banking)</option>
+                  <option value="BCA">Transfer Bank BCA</option>
+                  <option value="BRI">Transfer Bank BRI</option>
+                  <option value="MANDIRI">Transfer Bank Mandiri</option>
+                  <option value="BNI">Transfer Bank BNI</option>
+                  <option value="DANA">DANA</option>
+                  <option value="OVO">OVO</option>
+                  <option value="GOPAY">GoPay</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="bp-deposit-note">Catatan / Nama Pengirim <span class="opt">Opsional</span></label>
+                <input type="text" id="bp-deposit-note" placeholder="Contoh: Transfer a.n Budi" />
+              </div>
+              <button type="submit" class="btn btn-primary">Ajukan Isi Saldo</button>
+            </form>
+          </div>
+
+          <!-- Riwayat Deposit -->
+          <div class="panel">
+            <h3>Riwayat Isi Saldo Saya</h3>
+            <p class="panel-subtitle">Status permintaan deposit saldo Anda.</p>
+            <div class="table-wrap" style="margin-top: 12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID Deposit</th>
+                    <th>Nominal</th>
+                    <th>Metode</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="bp-deposits-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <h3>Riwayat Transaksi Top-Up Saya</h3>
+          <div class="table-wrap" style="margin-top: 12px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Ref ID</th>
+                  <th>Produk</th>
+                  <th>ID Tujuan</th>
+                  <th>Total</th>
+                  <th>Status</th>
+                  <th>SN / Pesan</th>
+                </tr>
+              </thead>
+              <tbody id="bp-tx-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: ORDER TRACKER ==================== -->
+    <section id="view-tracker" class="view-section">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Cek Status Pesanan</h2>
+            <p class="panel-subtitle">Lacak transaksi berdasarkan Reference ID (<code>ref_id</code>) dan cek status terbaru langsung ke Digiflazz.</p>
+          </div>
+        </div>
+
+        <form id="tracker-form" class="inline-search-form">
+          <input type="text" id="tracker-ref-input" placeholder="Masukkan Ref ID (contoh: TRX-17...)" />
+          <button type="submit" class="btn btn-primary">Cari Transaksi</button>
+        </form>
+
+        <div id="tracker-results" class="table-wrap" style="margin-top: 16px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Ref ID</th>
+                <th>Produk</th>
+                <th>ID Tujuan</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>SN / Keterangan</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="tracker-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: ADMIN DASHBOARD ==================== -->
+    <section id="view-admin" class="view-section">
+      <!-- Admin Login Screen -->
+      <div id="admin-lock-screen" class="panel admin-lock-card">
+        <h2>Masuk Dashboard Admin</h2>
+        <p class="panel-subtitle">Masukkan Username &amp; Password Admin Tomsky Shop.</p>
+        <form id="admin-login-form" class="stack-form" style="max-width: 340px; margin: 16px auto 0; text-align: left;">
+          <div class="field">
+            <label for="admin-username-input">Username Admin</label>
+            <input type="text" id="admin-username-input" placeholder="Masukkan username admin" required />
+          </div>
+          <div class="field">
+            <label for="admin-password-input">Password Admin</label>
+            <input type="password" id="admin-password-input" placeholder="Masukkan password admin" required />
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="admin-remember-me" checked />
+            <span>Tetap login Admin (30 hari)</span>
+          </label>
+          <button type="submit" class="btn btn-primary">Masuk Dashboard Admin</button>
+        </form>
+      </div>
+
+      <!-- Unlocked Admin Content -->
+      <div id="admin-dashboard-content" hidden>
+        <!-- Stats Cards -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Saldo Digiflazz</span>
+            <strong class="stat-value" id="admin-saldo-value">Rp -</strong>
+            <button type="button" id="btn-refresh-saldo" class="btn btn-ghost btn-xs" style="margin-top: 8px;">
+              Refresh Saldo Live
+            </button>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Produk Tersinkron</span>
+            <strong class="stat-value" id="admin-total-products">0</strong>
+            <span class="stat-sub" id="admin-last-sync">Belum disinkron</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Total Transaksi</span>
+            <strong class="stat-value" id="admin-total-tx">0</strong>
+            <span class="stat-sub" id="admin-success-tx">0 Sukses</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Estimasi Omzet</span>
+            <strong class="stat-value" id="admin-total-revenue">Rp 0</strong>
+            <span class="stat-sub" id="admin-total-profit">Profit: Rp 0</span>
+          </div>
+        </div>
+
+        <!-- Admin Sub-tabs -->
+        <div class="admin-subtabs">
+          <button type="button" class="subtab-btn active" data-admintab="products">Produk &amp; Margin</button>
+          <button type="button" class="subtab-btn" data-admintab="buyers">Deposit &amp; Verifikasi Bayar <span id="admin-pending-badge" class="badge-testing" style="margin-left:4px;" hidden>0</span></button>
+          <button type="button" class="subtab-btn" data-admintab="appearance">Tampilan, Banner &amp; Telegram</button>
+          <button type="button" class="subtab-btn" data-admintab="checkid">Cek ID Game (Digiflazz)</button>
+          <button type="button" class="subtab-btn" data-admintab="transactions">Riwayat Transaksi</button>
+          <button type="button" class="subtab-btn" data-admintab="webhooks">Webhook Monitor</button>
+          <button type="button" class="subtab-btn" data-admintab="settings">Pengaturan API &amp; Netlify</button>
+        </div>
+
+        <!-- Admin Tab 1: Produk & Margin -->
+        <div id="admintab-products" class="admintab-panel active">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Pengaturan Margin Keuntungan &amp; Sinkronisasi Pricelist</h3>
+                <p class="panel-subtitle">Ambil daftar harga dari Digiflazz dan atur margin harga jual untuk Buyer.</p>
+              </div>
+              <button type="button" id="btn-sync-pricelist" class="btn btn-primary">
+                Sinkronisasi Pricelist Digiflazz
+              </button>
+            </div>
+
+            <form id="margin-form" class="margin-bar">
+              <div class="field">
+                <label for="margin-type">Tipe Margin</label>
+                <select id="margin-type">
+                  <option value="percent">Persentase (%)</option>
+                  <option value="fixed">Nominal Tetap (Rp)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="margin-value">Nilai Margin</label>
+                <input type="number" id="margin-value" min="0" step="0.5" value="5" />
+              </div>
+              <div class="field">
+                <label for="admin-prod-filter">Filter Produk / Brand</label>
+                <input type="text" id="admin-prod-filter" placeholder="Cari SKU, nama, atau brand..." />
+              </div>
+              <button type="submit" class="btn btn-secondary">Simpan Margin</button>
+            </form>
+
+            <div class="divider"></div>
+            <h4 style="margin-bottom:10px;">Tambah Produk Lainnya (Manual / Non-Digiflazz)</h4>
+            <form id="add-manual-product-form" class="form-grid" style="margin-bottom: 16px;">
+              <div class="form-row-3">
+                <div class="field">
+                  <label for="new-prod-game">Game / Kategori</label>
+                  <select id="new-prod-game" required></select>
+                </div>
+                <div class="field">
+                  <label for="new-prod-sku">Kode SKU Unik</label>
+                  <input type="text" id="new-prod-sku" placeholder="Contoh: joki-mythic-1" required />
+                </div>
+                <div class="field">
+                  <label for="new-prod-name">Nama Produk</label>
+                  <input type="text" id="new-prod-name" placeholder="Contoh: Joki 1 Bintang" required />
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="field">
+                  <label for="new-prod-base">Harga Modal (Rp)</label>
+                  <input type="number" id="new-prod-base" min="0" value="0" />
+                </div>
+                <div class="field">
+                  <label for="new-prod-sell">Harga Jual (Rp)</label>
+                  <input type="number" id="new-prod-sell" min="100" placeholder="Contoh: 15000" required />
+                </div>
+                <div class="field">
+                  <label for="new-prod-img">Foto Produk (URL atau Upload)</label>
+                  <input type="text" id="new-prod-img" placeholder="https://... (opsional)" />
+                  <input type="file" id="new-prod-img-file" accept="image/jpeg,image/png,image/webp" style="margin-top:4px;" />
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Tambah Produk Manual</button>
+              </div>
+            </form>
+
+            <div class="table-wrap" style="margin-top: 14px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Foto</th>
+                    <th>SKU &amp; Sumber</th>
+                    <th>Nama Produk</th>
+                    <th>Modal</th>
+                    <th>Harga Jual</th>
+                    <th>Aktif</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-products-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 2: Cek ID Game Config & Tester -->
+        <div id="admintab-checkid" class="admintab-panel">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Konfigurasi Cek ID &amp; Server Semua Game (API Digiflazz)</h3>
+                <p class="panel-subtitle">
+                  Atur <code>buyer_sku_code</code> produk Cek Nickname dari akun Digiflazz Anda dan format <code>customer_no</code> untuk setiap game, lalu uji langsung.
+                </p>
+              </div>
+              <button type="button" id="btn-save-game-skus" class="btn btn-primary">
+                Simpan Mapping SKU
+              </button>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Game</th>
+                    <th>SKU Cek Nickname Digiflazz</th>
+                    <th>Format <code>customer_no</code></th>
+                    <th>Test ID &amp; Server</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-checkid-tbody"></tbody>
+              </table>
+            </div>
+
+            <div id="admin-test-checkid-output" class="id-result-box" hidden style="margin-top: 14px;">
+              <div class="id-result-main">
+                <div>
+                  <span class="id-result-label">Hasil Test Hit Cek ID Digiflazz</span>
+                  <div class="id-result-nick" id="admin-test-nick">-</div>
+                  <div class="id-result-meta" id="admin-test-meta"></div>
+                </div>
+                <span id="admin-test-badge" class="status-tag">-</span>
+              </div>
+              <details class="raw-details" open>
+                <summary>Raw JSON Response</summary>
+                <pre id="admin-test-raw"></pre>
+              </details>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 2B: Deposit & Buyer -->
+        <div id="admintab-buyers" class="admintab-panel">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Verifikasi Pembayaran Transfer Manual (Order Top-Up)</h3>
+                <p class="panel-subtitle">Cocokkan mutasi rekening + kode unik sebelum klik Konfirmasi agar order diproses ke Digiflazz.</p>
+              </div>
+              <button type="button" id="btn-refresh-manual-orders" class="btn btn-ghost btn-sm">Refresh Order</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Invoice / Waktu</th>
+                    <th>Buyer &amp; Tujuan</th>
+                    <th>Produk</th>
+                    <th>Nominal + Kode Unik</th>
+                    <th>Status &amp; Bukti</th>
+                    <th>Verifikasi Mutasi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-manual-orders-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Deposit Saldo Digiflazz (Tarik Tiket Deposit)</h3>
+                <p class="panel-subtitle">Tarik tiket deposit resmi ke akun Digiflazz Anda (`POST /v1/deposit`) untuk menambah saldo modal.</p>
+              </div>
+            </div>
+            <form id="admin-df-deposit-form" class="form-grid">
+              <div class="form-row-3">
+                <div class="form-group">
+                  <label for="df-dep-amount">Nominal Deposit (Rp)</label>
+                  <input type="number" id="df-dep-amount" min="10000" step="1000" placeholder="Contoh: 100000" required />
+                </div>
+                <div class="form-group">
+                  <label for="df-dep-bank">Bank / Metode Tujuan</label>
+                  <select id="df-dep-bank" required>
+                    <optgroup label="Perorangan">
+                      <option value="Flip">Flip</option>
+                      <option value="ShopeePay">ShopeePay</option>
+                    </optgroup>
+                    <optgroup label="Perusahaan">
+                      <option value="BCA" selected>BCA</option>
+                      <option value="MANDIRI">MANDIRI</option>
+                      <option value="BRI">BRI</option>
+                      <option value="BNI">BNI</option>
+                    </optgroup>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="df-dep-owner">Nama Pemilik Rekening (owner_name)</label>
+                  <input type="text" id="df-dep-owner" placeholder="Nama pemilik rekening pengirim" required />
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" id="btn-df-deposit" class="btn btn-primary">Tarik Tiket Deposit Digiflazz</button>
+              </div>
+            </form>
+
+            <div id="admin-df-deposit-result" class="id-result-box" style="margin-top: 14px;" hidden>
+              <div class="id-result-header">
+                <div>
+                  <span class="id-result-label">TIKET DEPOSIT DIGIFLAZZ</span>
+                  <strong id="df-dep-res-amount" class="id-result-nick">-</strong>
+                  <p id="df-dep-res-meta" class="id-result-meta"></p>
+                </div>
+                <span class="status-tag sukses">Tiket Aktif</span>
+              </div>
+              <details class="raw-details">
+                <summary>Lihat Response Raw API Deposit</summary>
+                <pre id="df-dep-res-raw"></pre>
+              </details>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Permintaan Isi Saldo Buyer (Deposit)</h3>
+                <p class="panel-subtitle">Setujui permintaan deposit agar saldo Buyer bertambah otomatis.</p>
+              </div>
+              <button type="button" id="btn-refresh-buyers" class="btn btn-ghost btn-sm">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>ID Deposit</th>
+                    <th>Buyer</th>
+                    <th>Nominal</th>
+                    <th>Metode</th>
+                    <th>Catatan</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-deposits-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Daftar Akun Buyer</h3>
+            <div class="table-wrap" style="margin-top: 12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Nama</th>
+                    <th>Username</th>
+                    <th>WhatsApp</th>
+                    <th>Saldo Wallet</th>
+                    <th>Terdaftar</th>
+                    <th>Kelola Saldo</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-buyers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 2C: Tampilan, Banner, Flash Sale & Telegram -->
+        <div id="admintab-appearance" class="admintab-panel">
+          <div class="settings-grid">
+            <div class="panel">
+              <h3>Banner Promosi, Logo &amp; Flash Sale</h3>
+              <p class="panel-subtitle">Atur tampilan storefront langsung dari Dashboard Admin tanpa edit kode.</p>
+              <form id="appearance-form" class="stack-form" style="margin-top: 14px;">
+                <div class="field">
+                  <label for="set-store-name">Nama Toko</label>
+                  <input type="text" id="set-store-name" placeholder="Tomsky Shop" />
+                </div>
+                <div class="field">
+                  <label for="set-logo-url">URL Logo Toko <span class="opt">atau /images/logo.png</span></label>
+                  <input type="text" id="set-logo-url" placeholder="https://... atau /images/logo.png" />
+                </div>
+                <div class="field">
+                  <label for="set-hero-banner">URL Gambar Hero Banner <span class="opt">atau upload di bawah</span></label>
+                  <input type="text" id="set-hero-banner" placeholder="https://... atau /images/hero-banner.jpg" />
+                  <input type="file" id="set-hero-banner-file" accept="image/jpeg,image/png,image/webp" style="margin-top:6px;" />
+                </div>
+                <div class="field">
+                  <label for="set-hero-title">Judul Banner Promosi</label>
+                  <input type="text" id="set-hero-title" placeholder="Masuk untuk mulai top up!" />
+                </div>
+                <div class="field">
+                  <label for="set-hero-subtitle">Subjudul Banner Promosi</label>
+                  <input type="text" id="set-hero-subtitle" placeholder="Top-up game cepat, aman..." />
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="set-flash-enabled" />
+                  <span>Aktifkan Banner Flash Sale di Storefront</span>
+                </label>
+                <div class="field">
+                  <label for="set-flash-end">Teks / Batas Waktu Flash Sale</label>
+                  <input type="text" id="set-flash-end" placeholder="Contoh: Berakhir Malam Ini 23:59" />
+                </div>
+                <div class="divider"></div>
+                <h4>Notifikasi Telegram Bot Admin</h4>
+                <div class="field">
+                  <label for="set-tg-token">Telegram Bot Token</label>
+                  <input type="password" id="set-tg-token" placeholder="Kosongkan jika tidak ingin ubah" />
+                  <small class="field-hint" id="set-tg-token-hint"></small>
+                </div>
+                <div class="field">
+                  <label for="set-tg-chat-id">Telegram Chat ID</label>
+                  <input type="text" id="set-tg-chat-id" placeholder="Contoh: 123456789" />
+                </div>
+                <div class="btn-group">
+                  <button type="submit" class="btn btn-primary">Simpan Tampilan &amp; Telegram</button>
+                  <button type="button" id="btn-test-telegram" class="btn btn-secondary">Tes Kirim Telegram</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3>Foto Cover Game (Storefront)</h3>
+              <p class="panel-subtitle">Isi URL gambar atau upload foto (JPG/PNG) untuk setiap kartu game.</p>
+              <div class="table-wrap" style="margin-top: 12px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Game</th>
+                      <th>URL / Upload Foto</th>
+                      <th>Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-game-covers-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 3: Transactions -->
+        <div id="admintab-transactions" class="admintab-panel">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Riwayat Transaksi Buyer</h3>
+                <p class="panel-subtitle">Pantau seluruh transaksi top-up dan cek status terbaru ke Digiflazz.</p>
+              </div>
+              <button type="button" id="btn-refresh-tx" class="btn btn-ghost btn-sm">Refresh</button>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Ref ID</th>
+                    <th>Game / Produk</th>
+                    <th>Customer No</th>
+                    <th>Modal</th>
+                    <th>Jual</th>
+                    <th>Status</th>
+                    <th>SN / Pesan</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-tx-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 4: Webhooks -->
+        <div id="admintab-webhooks" class="admintab-panel">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Webhook Receiver &amp; Monitor</h3>
+                <p class="panel-subtitle">Endpoint: <code id="webhook-endpoint-url">/webhook/digiflazz</code></p>
+              </div>
+              <div class="btn-group">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-sim-prepaid">Simulasi Prabayar</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-sim-ping">Simulasi Ping</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-webhooks">Bersihkan Log</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Waktu</th>
+                    <th>Tipe</th>
+                    <th>Event</th>
+                    <th>Signature</th>
+                    <th>Ringkasan Payload</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-webhooks-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab 5: Settings & Netlify Guide -->
+        <div id="admintab-settings" class="admintab-panel">
+          <div class="settings-grid">
+            <div class="panel">
+              <h3>Kredensial API Digiflazz</h3>
+              <p class="panel-subtitle">Kredensial disimpan di server lokal atau dibaca dari Environment Variables Netlify.</p>
+
+              <form id="settings-form" class="stack-form" style="margin-top: 14px;">
+                <div class="field">
+                  <label for="cfg-username">Username Digiflazz</label>
+                  <input type="text" id="cfg-username" placeholder="Username buyer Digiflazz" />
+                </div>
+                <div class="field">
+                  <label for="cfg-apikey">Production API Key <span class="opt">(Wajib untuk Cek Saldo &amp; Pricelist)</span></label>
+                  <input type="password" id="cfg-apikey" placeholder="Salin Production Key dari menu Atur Koneksi API Digiflazz" />
+                  <small class="field-hint" id="cfg-apikey-hint"></small>
+                </div>
+                <div class="field">
+                  <label for="cfg-dev-apikey">Development API Key (<code>dev-...</code>) <span class="opt">Opsional (Mode Testing)</span></label>
+                  <input type="password" id="cfg-dev-apikey" placeholder="Kosongkan jika tidak mengubah" />
+                  <small class="field-hint" id="cfg-dev-apikey-hint"></small>
+                </div>
+                <div class="field">
+                  <label for="cfg-webhook-secret">Webhook Secret <span class="opt">Opsional</span></label>
+                  <input type="password" id="cfg-webhook-secret" placeholder="Secret HMAC-SHA1 dari dashboard Digiflazz" />
+                </div>
+                <div class="field">
+                  <label for="cfg-admin-username">Username Admin Baru <span class="opt">Opsional</span></label>
+                  <input type="text" id="cfg-admin-username" placeholder="Biarkan kosong jika tetap" />
+                </div>
+                <div class="field">
+                  <label for="cfg-admin-password">Password Admin Baru <span class="opt">Opsional</span></label>
+                  <input type="password" id="cfg-admin-password" placeholder="Biarkan kosong jika tetap" />
+                </div>
+                <div class="field">
+                  <label for="cfg-google-client-id">Google Client ID <span class="opt">Untuk tombol Login dengan Google</span></label>
+                  <input type="text" id="cfg-google-client-id" placeholder="Contoh: 123456789-xxxx.apps.googleusercontent.com" />
+                </div>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="cfg-testing-mode" />
+                  <span>Aktifkan Mode Testing Digiflazz (<code>testing: true</code>)</span>
+                </label>
+                <button type="submit" class="btn btn-primary">Simpan Pengaturan API</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3>Panduan Deploy ke Netlify</h3>
+              <p class="panel-subtitle">Project ini sudah dilengkapi <code>netlify.toml</code> dan <code>netlify/functions/api.js</code>.</p>
+              <ol class="deploy-steps">
+                <li>Push folder project ini ke repository GitHub / GitLab Anda, atau deploy langsung dengan Netlify CLI (<code>netlify deploy --prod</code>).</li>
+                <li>Di dashboard Netlify: <strong>Build command</strong> biarkan kosong, <strong>Publish directory</strong> isi <code>public</code>, dan <strong>Functions directory</strong> isi <code>netlify/functions</code> (otomatis terbaca dari <code>netlify.toml</code>).</li>
+                <li>Masuk ke <strong>Site configuration &gt; Environment variables</strong> di Netlify dan tambahkan:
+                  <ul>
+                    <li><code>DIGIFLAZZ_USERNAME</code></li>
+                    <li><code>DIGIFLAZZ_API_KEY</code></li>
+                    <li><code>DIGIFLAZZ_WEBHOOK_SECRET</code> (opsional)</li>
+                    <li><code>ADMIN_USERNAME</code> &amp; <code>ADMIN_PASSWORD</code></li>
+                    <li><code>DIGIFLAZZ_TESTING</code> (<code>true</code> atau <code>false</code>)</li>
+                  </ul>
+                </li>
+                <li>Tambahkan IP outbound / whitelist sesuai kebutuhan di Digiflazz (atau gunakan mode tanpa whitelist IP jika tersedia di akun Anda), lalu arahkan Webhook Digiflazz ke <code>https://domain-anda.netlify.app/webhook/digiflazz</code>.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container site-footer-inner">
+      <div>
+        <strong>Tomsky Shop</strong>
+        <p>Top-Up Game Instan, Aman &amp; Terpercaya 24/7.</p>
+      </div>
+      <div class="footer-links">
+        <a href="#/">Beranda</a>
+        <a href="#/profile">Profil &amp; Riwayat</a>
+        <a href="https://wa.me/6281284290477" target="_blank" rel="noopener">Bantuan WhatsApp</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Receipt Modal -->
+  <div id="receipt-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Detail Transaksi</h3>
+        <button type="button" id="btn-close-receipt" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+      <div id="receipt-body" class="receipt-body"></div>
+      <div class="modal-footer">
+        <button type="button" id="btn-receipt-check-status" class="btn btn-secondary">Refresh Status</button>
+        <button type="button" id="btn-receipt-done" class="btn btn-primary">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,984 @@
+const path = require('path');
+const { PrismaClient } = require('@prisma/client');
+
+// Muat file .env di root project (untuk localhost)
+require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+
+const IS_SERVERLESS = Boolean(
+  process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+const dbUrl = process.env.DATABASE_URL || process.env.NETLIFY_DB_URL;
+
+/** @type {PrismaClient} */
+const prisma =
+  globalThis.__digiflazzPrisma ||
+  new PrismaClient(dbUrl ? { datasourceUrl: dbUrl } : undefined);
+
+if (process.env.NODE_ENV !== 'production') {
+  globalThis.__digiflazzPrisma = prisma;
+}
+
+function getDefaultConfig() {
+  return {
+    username: process.env.DIGIFLAZZ_USERNAME || '',
+    apiKey: process.env.DIGIFLAZZ_API_KEY || '',
+    devApiKey: process.env.DIGIFLAZZ_DEV_KEY || '',
+    webhookSecret: process.env.DIGIFLAZZ_WEBHOOK_SECRET || '',
+    testingMode: process.env.DIGIFLAZZ_TESTING === 'true',
+    adminUsername: process.env.ADMIN_USERNAME || 'tomo',
+    adminPassword: process.env.ADMIN_PASSWORD || 'Tomsxx1999',
+    profitMarginType: 'percent', // 'percent' | 'fixed'
+    profitMarginValue: 5,
+    gameCheckSkus: {}, // { [gameId]: { sku: 'mlcekk', format: 'concat' } }
+    disabledGames: [],
+  };
+}
+
+function mergeConfigWithEnv(saved = {}) {
+  const defaults = getDefaultConfig();
+  return {
+    ...defaults,
+    ...saved,
+    username: process.env.DIGIFLAZZ_USERNAME || saved.username || '',
+    apiKey: process.env.DIGIFLAZZ_API_KEY || saved.apiKey || '',
+    devApiKey: process.env.DIGIFLAZZ_DEV_KEY || saved.devApiKey || '',
+    webhookSecret:
+      process.env.DIGIFLAZZ_WEBHOOK_SECRET !== undefined &&
+      process.env.DIGIFLAZZ_WEBHOOK_SECRET !== ''
+        ? process.env.DIGIFLAZZ_WEBHOOK_SECRET
+        : saved.webhookSecret || '',
+    testingMode:
+      process.env.DIGIFLAZZ_TESTING !== undefined &&
+      process.env.DIGIFLAZZ_TESTING !== ''
+        ? process.env.DIGIFLAZZ_TESTING === 'true'
+        : Boolean(saved.testingMode),
+    adminUsername: process.env.ADMIN_USERNAME || saved.adminUsername || 'tomo',
+    adminPassword: process.env.ADMIN_PASSWORD || saved.adminPassword || 'Tomsxx1999',
+    gameCheckSkus: {
+      ...(defaults.gameCheckSkus || {}),
+      ...(saved.gameCheckSkus && typeof saved.gameCheckSkus === 'object'
+        ? saved.gameCheckSkus
+        : {}),
+    },
+    disabledGames: Array.isArray(saved.disabledGames)
+      ? saved.disabledGames
+      : defaults.disabledGames,
+    googleClientId: process.env.GOOGLE_CLIENT_ID || saved.googleClientId || '',
+  };
+}
+
+async function getConfig() {
+  const saved = await prisma.appConfig.findUnique({ where: { id: 'default' } });
+  return mergeConfigWithEnv(saved || {});
+}
+
+async function saveConfig(partial) {
+  const current = await getConfig();
+  const merged = {
+    ...current,
+    ...partial,
+  };
+
+  const saved = await prisma.appConfig.upsert({
+    where: { id: 'default' },
+    create: {
+      id: 'default',
+      username: String(merged.username || ''),
+      apiKey: String(merged.apiKey || ''),
+      devApiKey: String(merged.devApiKey || ''),
+      webhookSecret: String(merged.webhookSecret || ''),
+      testingMode: Boolean(merged.testingMode),
+      adminUsername: String(merged.adminUsername || 'tomo'),
+      adminPassword: String(merged.adminPassword || 'Tomsxx1999'),
+      profitMarginType: String(merged.profitMarginType || 'percent'),
+      profitMarginValue: Number(merged.profitMarginValue ?? 5),
+      gameCheckSkus: merged.gameCheckSkus || {},
+      disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
+      googleClientId: String(merged.googleClientId || '').trim(),
+    },
+    update: {
+      username: String(merged.username || ''),
+      apiKey: String(merged.apiKey || ''),
+      devApiKey: String(merged.devApiKey || ''),
+      webhookSecret: String(merged.webhookSecret || ''),
+      testingMode: Boolean(merged.testingMode),
+      adminUsername: String(merged.adminUsername || 'tomo'),
+      adminPassword: String(merged.adminPassword || 'Tomsxx1999'),
+      profitMarginType: String(merged.profitMarginType || 'percent'),
+      profitMarginValue: Number(merged.profitMarginValue ?? 5),
+      gameCheckSkus: merged.gameCheckSkus || {},
+      disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
+      googleClientId: String(merged.googleClientId || '').trim(),
+    },
+  });
+
+  return mergeConfigWithEnv(saved);
+}
+
+// --- Buyers ---
+async function listBuyers() {
+  return prisma.buyer.findMany({ orderBy: { createdAt: 'desc' } });
+}
+
+async function findBuyerByToken(token) {
+  if (!token) return null;
+  return prisma.buyer.findUnique({ where: { token } });
+}
+
+async function findBuyerByUsername(username) {
+  if (!username) return null;
+  return prisma.buyer.findUnique({ where: { username } });
+}
+
+async function findBuyerByGoogleOrEmail({ googleId, email }) {
+  const or = [];
+  if (googleId) or.push({ googleId: String(googleId) });
+  if (email) or.push({ email: String(email).toLowerCase() });
+  if (or.length === 0) return null;
+  return prisma.buyer.findFirst({ where: { OR: or } });
+}
+
+async function findBuyerById(id) {
+  if (!id) return null;
+  return prisma.buyer.findUnique({ where: { id } });
+}
+
+async function createBuyer(data) {
+  return prisma.buyer.create({ data });
+}
+
+async function updateBuyer(id, data) {
+  return prisma.buyer.update({ where: { id }, data });
+}
+
+async function adjustBuyerBalance(id, delta) {
+  return prisma.$transaction(async (tx) => {
+    const buyer = await tx.buyer.findUnique({ where: { id } });
+    if (!buyer) return null;
+    const nextBalance = Math.max(0, Number(buyer.balance || 0) + Number(delta || 0));
+    return tx.buyer.update({
+      where: { id },
+      data: { balance: nextBalance },
+    });
+  });
+}
+
+async function deductBuyerBalanceIfEnough(id, amount) {
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.buyer.updateMany({
+      where: {
+        id,
+        balance: { gte: amount },
+      },
+      data: {
+        balance: { decrement: amount },
+      },
+    });
+    return updated.count > 0;
+  });
+}
+
+// --- Deposits ---
+async function listDeposits({ buyerId } = {}) {
+  return prisma.deposit.findMany({
+    where: buyerId ? { buyerId } : undefined,
+    orderBy: { createdAt: 'desc' },
+    take: 500,
+  });
+}
+
+async function findDepositById(id) {
+  if (!id) return null;
+  return prisma.deposit.findUnique({ where: { id } });
+}
+
+async function createDeposit(data) {
+  return prisma.deposit.create({ data });
+}
+
+async function approveDeposit(depositId) {
+  return prisma.$transaction(async (tx) => {
+    const dep = await tx.deposit.findUnique({ where: { id: depositId } });
+    if (!dep) return { error: 'NOT_FOUND' };
+    if (dep.status !== 'Pending') return { error: 'ALREADY_PROCESSED', deposit: dep };
+
+    const buyer = await tx.buyer.findUnique({ where: { id: dep.buyerId } });
+    if (!buyer) return { error: 'BUYER_NOT_FOUND' };
+
+    await tx.buyer.update({
+      where: { id: dep.buyerId },
+      data: { balance: { increment: Number(dep.amount || 0) } },
+    });
+
+    const updated = await tx.deposit.update({
+      where: { id: depositId },
+      data: { status: 'Sukses' },
+    });
+
+    return { deposit: updated };
+  });
+}
+
+async function rejectDeposit(depositId) {
+  return prisma.deposit.update({
+    where: { id: depositId },
+    data: { status: 'Ditolak' },
+  });
+}
+
+// --- Site Settings (Pengaturan Dinamis Toko, Banner, Flash Sale & Telegram) ---
+async function getSiteSettings() {
+  const saved = await prisma.siteSetting.findUnique({ where: { id: 'default' } });
+  return {
+    id: 'default',
+    store_name: saved?.store_name || 'Tomsky Shop',
+    logo_url: saved?.logo_url || '',
+    hero_banner_url: saved?.hero_banner_url || '',
+    hero_title: saved?.hero_title || 'Masuk untuk mulai top up!',
+    hero_subtitle:
+      saved?.hero_subtitle ||
+      'Top-up game cepat, aman, dan cek ID & nickname otomatis langsung dari server.',
+    flash_sale_enabled: Boolean(saved?.flash_sale_enabled),
+    flash_sale_end: saved?.flash_sale_end || '',
+    telegram_bot_token:
+      saved?.telegram_bot_token || process.env.TELEGRAM_BOT_TOKEN || '',
+    telegram_chat_id:
+      saved?.telegram_chat_id || process.env.TELEGRAM_CHAT_ID || '',
+    profit_margin_percent: Number(saved?.profit_margin_percent ?? 5),
+    maintenance_mode: Boolean(saved?.maintenance_mode),
+    updated_at: saved?.updated_at || null,
+  };
+}
+
+async function saveSiteSettings(partial = {}) {
+  const current = await getSiteSettings();
+  const next = {
+    store_name:
+      typeof partial.store_name === 'string' && partial.store_name.trim() !== ''
+        ? partial.store_name.trim()
+        : current.store_name,
+    logo_url:
+      typeof partial.logo_url === 'string'
+        ? partial.logo_url.trim()
+        : current.logo_url,
+    hero_banner_url:
+      typeof partial.hero_banner_url === 'string'
+        ? partial.hero_banner_url.trim()
+        : current.hero_banner_url,
+    hero_title:
+      typeof partial.hero_title === 'string' && partial.hero_title.trim() !== ''
+        ? partial.hero_title.trim()
+        : current.hero_title,
+    hero_subtitle:
+      typeof partial.hero_subtitle === 'string' && partial.hero_subtitle.trim() !== ''
+        ? partial.hero_subtitle.trim()
+        : current.hero_subtitle,
+    flash_sale_enabled:
+      typeof partial.flash_sale_enabled === 'boolean'
+        ? partial.flash_sale_enabled
+        : current.flash_sale_enabled,
+    flash_sale_end:
+      typeof partial.flash_sale_end === 'string'
+        ? partial.flash_sale_end.trim()
+        : current.flash_sale_end,
+    telegram_bot_token:
+      typeof partial.telegram_bot_token === 'string' && partial.telegram_bot_token.trim() !== ''
+        ? partial.telegram_bot_token.trim()
+        : current.telegram_bot_token,
+    telegram_chat_id:
+      typeof partial.telegram_chat_id === 'string'
+        ? partial.telegram_chat_id.trim()
+        : current.telegram_chat_id,
+    profit_margin_percent:
+      partial.profit_margin_percent !== undefined &&
+      !Number.isNaN(Number(partial.profit_margin_percent))
+        ? Math.max(0, Number(partial.profit_margin_percent))
+        : current.profit_margin_percent,
+    maintenance_mode:
+      typeof partial.maintenance_mode === 'boolean'
+        ? partial.maintenance_mode
+        : current.maintenance_mode,
+  };
+
+  return prisma.siteSetting.upsert({
+    where: { id: 'default' },
+    create: { id: 'default', ...next },
+    update: next,
+  });
+}
+
+async function updateGameThumbnail(gameId, thumbnail) {
+  return prisma.game.update({
+    where: { id: String(gameId) },
+    data: { thumbnail: thumbnail ? String(thumbnail).trim() : null },
+  });
+}
+
+async function sendTelegramAlert(text) {
+  try {
+    const s = await getSiteSettings();
+    const token = (s.telegram_bot_token || '').trim();
+    const chatId = (s.telegram_chat_id || '').trim();
+    if (!token || !chatId) return { ok: false, skipped: true };
+
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: String(text),
+        parse_mode: 'HTML',
+      }),
+    });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
+// --- Games & Products ---
+async function syncGamesCatalog(gamesCatalog = [], disabledGames = []) {
+  const disabledSet = new Set(Array.isArray(disabledGames) ? disabledGames : []);
+  const ops = gamesCatalog.map((g) =>
+    prisma.game.upsert({
+      where: { id: g.id },
+      create: {
+        id: g.id,
+        name: g.name,
+        slug: g.id,
+        thumbnail: g.thumbnail || null,
+        input_fields: {
+          needsServer: Boolean(g.needsServer),
+          serverType: g.serverType || 'none',
+          idLabel: g.idLabel || 'User ID',
+          serverLabel: g.serverLabel || '',
+          idPlaceholder: g.idPlaceholder || '',
+          serverPlaceholder: g.serverPlaceholder || '',
+          helperText: g.helperText || '',
+          customerNoFormat: g.customerNoFormat || 'id_only',
+          serverOptions: g.serverOptions || null,
+        },
+        is_active: !disabledSet.has(g.id),
+      },
+      update: {
+        name: g.name,
+        slug: g.id,
+        input_fields: {
+          needsServer: Boolean(g.needsServer),
+          serverType: g.serverType || 'none',
+          idLabel: g.idLabel || 'User ID',
+          serverLabel: g.serverLabel || '',
+          idPlaceholder: g.idPlaceholder || '',
+          serverPlaceholder: g.serverPlaceholder || '',
+          helperText: g.helperText || '',
+          customerNoFormat: g.customerNoFormat || 'id_only',
+          serverOptions: g.serverOptions || null,
+        },
+        is_active: !disabledSet.has(g.id),
+      },
+    })
+  );
+  if (ops.length > 0) {
+    await prisma.$transaction(ops);
+  }
+  return prisma.game.findMany({ orderBy: { name: 'asc' } });
+}
+
+async function listGames({ onlyActive = false } = {}) {
+  return prisma.game.findMany({
+    where: onlyActive ? { is_active: true } : undefined,
+    orderBy: { name: 'asc' },
+  });
+}
+
+async function syncProductsToDb(mappedProducts = []) {
+  if (!Array.isArray(mappedProducts) || mappedProducts.length === 0) return;
+
+  const existingList = await prisma.product.findMany({
+    select: {
+      sku_code: true,
+      provider_type: true,
+      is_custom_price: true,
+      is_custom_name: true,
+    },
+  });
+  const existingMap = new Map(existingList.map((e) => [e.sku_code, e]));
+
+  const ops = [];
+  for (const p of mappedProducts) {
+    const existing = existingMap.get(p.sku_code);
+    if (existing && existing.provider_type === 'MANUAL') {
+      // Jangan timpa produk Manual dengan sinkronisasi Digiflazz
+      continue;
+    }
+
+    const basePrice = Math.round(Number(p.base_price || 0));
+    const sellPrice = Math.round(Number(p.sell_price || 0));
+
+    if (!existing) {
+      ops.push(
+        prisma.product.create({
+          data: {
+            game_id: p.game_id,
+            sku_code: p.sku_code,
+            name: p.name,
+            base_price: basePrice,
+            sell_price: sellPrice,
+            provider_type: 'DIGIFLAZZ',
+            is_active: Boolean(p.is_active),
+          },
+        })
+      );
+    } else {
+      const updateData = {
+        game_id: p.game_id,
+        base_price: basePrice,
+        is_active: Boolean(p.is_active),
+      };
+      if (!existing.is_custom_name) updateData.name = p.name;
+      if (!existing.is_custom_price) updateData.sell_price = sellPrice;
+
+      ops.push(
+        prisma.product.update({
+          where: { sku_code: p.sku_code },
+          data: updateData,
+        })
+      );
+    }
+  }
+
+  const chunkSize = 100;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    await prisma.$transaction(ops.slice(i, i + chunkSize));
+  }
+}
+
+async function listAllProducts() {
+  return prisma.product.findMany({
+    orderBy: [{ game_id: 'asc' }, { sell_price: 'asc' }],
+  });
+}
+
+async function createManualProduct({ game_id, sku_code, name, base_price, sell_price, image_url, is_active = true }) {
+  return prisma.product.create({
+    data: {
+      game_id: String(game_id).trim(),
+      sku_code: String(sku_code).trim(),
+      name: String(name).trim(),
+      base_price: Math.round(Number(base_price || 0)),
+      sell_price: Math.round(Number(sell_price || 0)),
+      image_url: String(image_url || '').trim(),
+      provider_type: 'MANUAL',
+      is_custom_price: true,
+      is_custom_name: true,
+      is_active: Boolean(is_active),
+    },
+  });
+}
+
+async function updateProductById(id, patch = {}) {
+  const existing = await prisma.product.findUnique({ where: { id: String(id) } });
+  if (!existing) return null;
+
+  const data = {};
+  if (typeof patch.name === 'string' && patch.name.trim() !== '') {
+    data.name = patch.name.trim();
+    data.is_custom_name = true;
+  }
+  if (typeof patch.sku_code === 'string' && patch.sku_code.trim() !== '' && existing.provider_type === 'MANUAL') {
+    data.sku_code = patch.sku_code.trim();
+  }
+  if (typeof patch.game_id === 'string' && patch.game_id.trim() !== '' && existing.provider_type === 'MANUAL') {
+    data.game_id = patch.game_id.trim();
+  }
+  if (patch.base_price !== undefined && !Number.isNaN(Number(patch.base_price))) {
+    data.base_price = Math.max(0, Math.round(Number(patch.base_price)));
+  }
+  if (patch.sell_price !== undefined && !Number.isNaN(Number(patch.sell_price))) {
+    data.sell_price = Math.max(0, Math.round(Number(patch.sell_price)));
+    data.is_custom_price = true;
+  }
+  if (typeof patch.image_url === 'string') {
+    data.image_url = patch.image_url.trim();
+  }
+  if (typeof patch.is_active === 'boolean') {
+    data.is_active = patch.is_active;
+  }
+
+  return prisma.product.update({ where: { id: existing.id }, data });
+}
+
+async function deleteManualProductById(id) {
+  const existing = await prisma.product.findUnique({ where: { id: String(id) } });
+  if (!existing) return { error: 'NOT_FOUND' };
+  if (existing.provider_type !== 'MANUAL') {
+    return { error: 'CANNOT_DELETE_DIGIFLAZZ' };
+  }
+  await prisma.product.delete({ where: { id: existing.id } });
+  return { deleted: true };
+}
+
+async function findProductBySku(skuCode) {
+  if (!skuCode) return null;
+  return prisma.product.findUnique({ where: { sku_code: skuCode } });
+}
+
+function mapDigiflazzStatusToOrderStatus(statusText) {
+  const s = String(statusText || '').toLowerCase();
+  if (s === 'sukses' || s === 'success') return 'SUCCESS';
+  if (s === 'gagal' || s === 'failed') return 'FAILED';
+  if (s === 'pending' || s === 'processing') return 'PROCESSING';
+  return 'WAITING';
+}
+
+function formatTransactionRecord(tx) {
+  if (!tx) return null;
+  const { proof_data, ...rest } = tx;
+  return {
+    ...rest,
+    hasProof: Boolean(proof_data),
+    // Alias kompatibilitas untuk UI & endpoint lama
+    ref_id: tx.provider_ref_id,
+    buyerId: tx.user_id,
+    customer_no: tx.target_account,
+    sell_price: tx.amount,
+    paymentMethod: tx.payment_method,
+    createdAt: tx.created_at,
+    updatedAt: tx.updated_at,
+  };
+}
+
+// --- Rekening Pembayaran Manual Tomsky Shop ---
+const PAYMENT_ACCOUNTS = [
+  { code: 'QRIS', label: 'QRIS (Semua E-Wallet & M-Banking)', accountNo: 'NMID: ID1021112908947', accountName: 'Tomsky Shop', type: 'qris', qrImage: '/images/qris-tomsky.jpg' },
+  { code: 'BRI', label: 'Bank BRI', accountNo: '081401023088531', accountName: 'Muhammad Pratomo', type: 'bank' },
+  { code: 'BCA', label: 'Bank BCA', accountNo: '6871385316', accountName: 'Muhammad Pratomo', type: 'bank' },
+  { code: 'MANDIRI', label: 'Bank Mandiri', accountNo: '1670002810538', accountName: 'Muhammad Pratomo', type: 'bank' },
+  { code: 'BNI', label: 'Bank BNI', accountNo: '0946120517', accountName: 'Muhammad Pratomo', type: 'bank' },
+  { code: 'OVO', label: 'OVO', accountNo: '081284290477', accountName: 'Muhammad Pratomo', type: 'ewallet' },
+  { code: 'DANA', label: 'DANA', accountNo: '081284290477', accountName: 'Muhammad Pratomo', type: 'ewallet' },
+  { code: 'GOPAY', label: 'GoPay', accountNo: '081284290477', accountName: 'Muhammad Pratomo', type: 'ewallet' },
+];
+
+async function expireStaleBuyerOrders(userId) {
+  const now = new Date();
+  return prisma.transaction.updateMany({
+    where: {
+      user_id: userId,
+      flow_status: 'PENDING_PAYMENT',
+      expires_at: { lt: now },
+    },
+    data: {
+      flow_status: 'EXPIRED',
+      payment_status: 'EXPIRED',
+      status: 'Expired',
+    },
+  });
+}
+
+async function countPendingManualOrders(userId) {
+  return prisma.transaction.count({
+    where: {
+      user_id: userId,
+      flow_status: { in: ['PENDING_PAYMENT', 'PAYMENT_UPLOADED'] },
+    },
+  });
+}
+
+async function saveOrderProof({ refId, userId, proofMime, proofData, proofSha256 }) {
+  const dup = await prisma.transaction.findUnique({ where: { proof_sha256: proofSha256 } });
+  if (dup) return { error: 'DUPLICATE_PROOF' };
+
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.transaction.findFirst({
+      where: { provider_ref_id: refId, user_id: userId },
+    });
+    if (!order) return { error: 'NOT_FOUND' };
+    if (order.flow_status !== 'PENDING_PAYMENT') {
+      return { error: 'INVALID_STATUS', status: order.flow_status };
+    }
+    if (order.expires_at && order.expires_at < new Date()) {
+      await tx.transaction.update({
+        where: { id: order.id },
+        data: { flow_status: 'EXPIRED', payment_status: 'EXPIRED', status: 'Expired' },
+      });
+      return { error: 'EXPIRED' };
+    }
+
+    const updated = await tx.transaction.updateMany({
+      where: {
+        id: order.id,
+        user_id: userId,
+        flow_status: 'PENDING_PAYMENT',
+      },
+      data: {
+        flow_status: 'PAYMENT_UPLOADED',
+        proof_mime: proofMime,
+        proof_data: proofData,
+        proof_sha256: proofSha256,
+        status: 'Menunggu Verifikasi Admin',
+      },
+    });
+    if (updated.count === 0) return { error: 'CONFLICT' };
+
+    const fresh = await tx.transaction.findUnique({ where: { id: order.id } });
+    return { order: formatTransactionRecord(fresh) };
+  });
+}
+
+async function getOrderProofRaw(refId) {
+  if (!refId) return null;
+  return prisma.transaction.findFirst({
+    where: { OR: [{ provider_ref_id: refId }, { invoice_number: refId }] },
+    select: { provider_ref_id: true, proof_mime: true, proof_data: true },
+  });
+}
+
+async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername, ipAddress }) {
+  const dup = await prisma.transaction.findUnique({ where: { bank_mutation_ref: bankMutationRef } });
+  if (dup) return { error: 'DUPLICATE_MUTATION' };
+
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.transaction.findFirst({
+      where: { OR: [{ provider_ref_id: refId }, { invoice_number: refId }] },
+    });
+    if (!order) return { error: 'NOT_FOUND' };
+    if (order.flow_status !== 'PAYMENT_UPLOADED') {
+      return { error: 'INVALID_STATUS', status: order.flow_status };
+    }
+
+    const res = await tx.transaction.updateMany({
+      where: { id: order.id, flow_status: 'PAYMENT_UPLOADED' },
+      data: {
+        flow_status: 'PAID',
+        payment_status: 'PAID',
+        bank_mutation_ref: bankMutationRef,
+        verified_by: adminUsername || 'admin',
+        verified_at: new Date(),
+        paid_at: new Date(),
+        status: 'Dibayar (Siap Proses)',
+      },
+    });
+    if (res.count === 0) return { error: 'CONFLICT' };
+
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'ADMIN',
+        actorName: adminUsername || 'admin',
+        action: 'PAYMENT_CONFIRMED',
+        targetType: 'ORDER',
+        targetId: order.provider_ref_id,
+        oldValue: { flow_status: 'PAYMENT_UPLOADED' },
+        newValue: { flow_status: 'PAID', bank_mutation_ref: bankMutationRef },
+        ipAddress: ipAddress || null,
+      },
+    });
+
+    const fresh = await tx.transaction.findUnique({ where: { id: order.id } });
+    return { order: formatTransactionRecord(fresh) };
+  });
+}
+
+async function adminRejectPaymentAtomic({ refId, reason, adminUsername, ipAddress }) {
+  return prisma.$transaction(async (tx) => {
+    const order = await tx.transaction.findFirst({
+      where: { OR: [{ provider_ref_id: refId }, { invoice_number: refId }] },
+    });
+    if (!order) return { error: 'NOT_FOUND' };
+    if (!['PENDING_PAYMENT', 'PAYMENT_UPLOADED'].includes(order.flow_status)) {
+      return { error: 'INVALID_STATUS', status: order.flow_status };
+    }
+
+    const res = await tx.transaction.updateMany({
+      where: { id: order.id, flow_status: order.flow_status },
+      data: {
+        flow_status: 'REJECTED',
+        payment_status: 'EXPIRED',
+        order_status: 'FAILED',
+        reject_reason: reason || 'Pembayaran ditolak oleh Admin',
+        verified_by: adminUsername || 'admin',
+        verified_at: new Date(),
+        status: 'Ditolak',
+      },
+    });
+    if (res.count === 0) return { error: 'CONFLICT' };
+
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'ADMIN',
+        actorName: adminUsername || 'admin',
+        action: 'PAYMENT_REJECTED',
+        targetType: 'ORDER',
+        targetId: order.provider_ref_id,
+        oldValue: { flow_status: order.flow_status },
+        newValue: { flow_status: 'REJECTED', reason },
+        ipAddress: ipAddress || null,
+      },
+    });
+
+    const fresh = await tx.transaction.findUnique({ where: { id: order.id } });
+    return { order: formatTransactionRecord(fresh) };
+  });
+}
+
+async function acquireSupplierDispatchLock(refId) {
+  return prisma.$transaction(async (tx) => {
+    const res = await tx.transaction.updateMany({
+      where: {
+        provider_ref_id: refId,
+        flow_status: 'PAID',
+        supplier_dispatched: false,
+      },
+      data: {
+        flow_status: 'PROCESSING',
+        order_status: 'PROCESSING',
+        supplier_dispatched: true,
+        processed_at: new Date(),
+        status: 'Diproses ke Supplier',
+      },
+    });
+    if (res.count === 0) return null;
+    const fresh = await tx.transaction.findUnique({ where: { provider_ref_id: refId } });
+    return formatTransactionRecord(fresh);
+  });
+}
+
+async function listAuditLogs() {
+  return prisma.auditLog.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+}
+
+async function createAuditLog(data) {
+  return prisma.auditLog.create({ data });
+}
+
+async function getDailyReport() {
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const todayOrders = await prisma.transaction.findMany({
+    where: { created_at: { gte: startOfDay } },
+    select: {
+      amount: true,
+      base_price: true,
+      total_transfer: true,
+      flow_status: true,
+      status: true,
+    },
+  });
+
+  let totalOrders = todayOrders.length;
+  let totalMoneyReceived = 0;
+  let totalModalUsed = 0;
+  let totalSuccess = 0;
+  let totalFailed = 0;
+  let totalWaitingVerify = 0;
+
+  for (const o of todayOrders) {
+    if (['PAID', 'PROCESSING', 'SUCCESS'].includes(o.flow_status)) {
+      totalMoneyReceived += Number(o.total_transfer || o.amount || 0);
+    }
+    if (o.flow_status === 'SUCCESS' || String(o.status).toLowerCase() === 'sukses') {
+      totalSuccess += 1;
+      totalModalUsed += Number(o.base_price || 0);
+    } else if (['FAILED', 'REJECTED'].includes(o.flow_status) || String(o.status).toLowerCase() === 'gagal') {
+      totalFailed += 1;
+    } else if (o.flow_status === 'PAYMENT_UPLOADED') {
+      totalWaitingVerify += 1;
+    }
+  }
+
+  return {
+    date: startOfDay.toISOString().slice(0, 10),
+    totalOrders,
+    totalWaitingVerify,
+    totalSuccess,
+    totalFailed,
+    totalMoneyReceived,
+    totalModalUsed,
+    estimatedProfit: Math.max(0, totalMoneyReceived - totalModalUsed),
+  };
+}
+
+// --- Transactions ---
+async function listTransactions({ buyerId, refId } = {}) {
+  const where = {};
+  if (buyerId) where.user_id = buyerId;
+  if (refId) {
+    where.OR = [
+      { provider_ref_id: { contains: refId, mode: 'insensitive' } },
+      { invoice_number: { contains: refId, mode: 'insensitive' } },
+    ];
+  }
+  const rows = await prisma.transaction.findMany({
+    where,
+    orderBy: { created_at: 'desc' },
+    take: 500,
+  });
+  return rows.map(formatTransactionRecord);
+}
+
+async function findTransactionByRefId(refId) {
+  if (!refId) return null;
+  const tx = await prisma.transaction.findFirst({
+    where: {
+      OR: [{ provider_ref_id: refId }, { invoice_number: refId }],
+    },
+  });
+  return formatTransactionRecord(tx);
+}
+
+async function createTransactionRecord(data) {
+  const tx = await prisma.transaction.create({ data });
+  return formatTransactionRecord(tx);
+}
+
+async function updateTransactionRecord(refId, data) {
+  const tx = await prisma.transaction.update({
+    where: { provider_ref_id: refId },
+    data,
+  });
+  return formatTransactionRecord(tx);
+}
+
+// --- Webhooks ---
+async function listWebhooks() {
+  return prisma.webhookLog.findMany({
+    orderBy: { receivedAt: 'desc' },
+    take: 200,
+  });
+}
+
+async function createWebhookLog(data) {
+  return prisma.webhookLog.create({ data });
+}
+
+async function clearWebhooks() {
+  return prisma.webhookLog.deleteMany({});
+}
+
+// --- Pricelist Cache ---
+async function getPricelistCache(cmd) {
+  return prisma.pricelistCache.findUnique({ where: { cmd } });
+}
+
+async function setPricelistCache(cmd, { data, meta }) {
+  return prisma.pricelistCache.upsert({
+    where: { cmd },
+    create: { cmd, data, meta },
+    update: { data, meta },
+  });
+}
+
+// --- Game ID Check Cache ---
+async function getGameIdCache(gameId, customerNo) {
+  if (!gameId || !customerNo) return null;
+  return prisma.gameIdCache.findUnique({
+    where: {
+      gameId_customerNo: {
+        gameId: String(gameId),
+        customerNo: String(customerNo),
+      },
+    },
+  });
+}
+
+async function saveGameIdCache({
+  gameId,
+  customerNo,
+  nickname,
+  status,
+  rc,
+  message,
+  sn,
+  skuUsed,
+  raw,
+}) {
+  return prisma.gameIdCache.upsert({
+    where: {
+      gameId_customerNo: {
+        gameId: String(gameId),
+        customerNo: String(customerNo),
+      },
+    },
+    create: {
+      gameId: String(gameId),
+      customerNo: String(customerNo),
+      nickname: nickname || null,
+      status: String(status || 'Sukses'),
+      rc: rc || null,
+      message: String(message || ''),
+      sn: sn || null,
+      skuUsed: String(skuUsed || ''),
+      raw: raw ?? null,
+    },
+    update: {
+      nickname: nickname || null,
+      status: String(status || 'Sukses'),
+      rc: rc || null,
+      message: String(message || ''),
+      sn: sn || null,
+      skuUsed: String(skuUsed || ''),
+      raw: raw ?? null,
+    },
+  });
+}
+
+module.exports = {
+  IS_SERVERLESS,
+  prisma,
+  getConfig,
+  saveConfig,
+  listBuyers,
+  findBuyerByToken,
+  findBuyerByUsername,
+  findBuyerByGoogleOrEmail,
+  findBuyerById,
+  createBuyer,
+  updateBuyer,
+  adjustBuyerBalance,
+  deductBuyerBalanceIfEnough,
+  listDeposits,
+  findDepositById,
+  createDeposit,
+  approveDeposit,
+  rejectDeposit,
+  getSiteSettings,
+  saveSiteSettings,
+  updateGameThumbnail,
+  sendTelegramAlert,
+  syncGamesCatalog,
+  listGames,
+  syncProductsToDb,
+  listAllProducts,
+  createManualProduct,
+  updateProductById,
+  deleteManualProductById,
+  findProductBySku,
+  mapDigiflazzStatusToOrderStatus,
+  listTransactions,
+  findTransactionByRefId,
+  createTransactionRecord,
+  updateTransactionRecord,
+  listWebhooks,
+  createWebhookLog,
+  clearWebhooks,
+  getPricelistCache,
+  setPricelistCache,
+  getGameIdCache,
+  saveGameIdCache,
+  PAYMENT_ACCOUNTS,
+  expireStaleBuyerOrders,
+  countPendingManualOrders,
+  saveOrderProof,
+  getOrderProofRaw,
+  adminConfirmPaymentAtomic,
+  adminRejectPaymentAtomic,
+  acquireSupplierDispatchLock,
+  listAuditLogs,
+  createAuditLog,
+  getDailyReport,
+};

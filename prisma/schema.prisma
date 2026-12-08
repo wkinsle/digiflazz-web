@@ -1,0 +1,243 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  EXPIRED
+}
+
+enum OrderStatus {
+  WAITING
+  PROCESSING
+  SUCCESS
+  FAILED
+}
+
+model Game {
+  id           String    @id
+  name         String
+  slug         String    @unique
+  thumbnail    String?
+  input_fields Json      @default("{}")
+  is_active    Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  products     Product[]
+
+  @@map("games")
+}
+
+model Product {
+  id              String        @id @default(uuid())
+  game_id         String
+  game            Game          @relation(fields: [game_id], references: [id], onDelete: Cascade)
+  sku_code        String        @unique
+  name            String
+  base_price      Int           @default(0)
+  sell_price      Int           @default(0)
+  image_url       String        @default("")
+  provider_type   String        @default("DIGIFLAZZ") // DIGIFLAZZ | MANUAL
+  is_custom_price Boolean       @default(false)
+  is_custom_name  Boolean       @default(false)
+  is_active       Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  transactions    Transaction[]
+
+  @@index([game_id])
+  @@map("products")
+}
+
+model SiteSetting {
+  id                    String   @id @default("default")
+  store_name            String   @default("Tomsky Shop")
+  logo_url              String   @default("")
+  hero_banner_url       String   @default("")
+  hero_title            String   @default("Masuk untuk mulai top up!")
+  hero_subtitle         String   @default("Top-up game cepat, aman, dan cek ID & nickname otomatis langsung dari server.")
+  flash_sale_enabled    Boolean  @default(false)
+  flash_sale_end        String   @default("")
+  telegram_bot_token    String   @default("")
+  telegram_chat_id      String   @default("")
+  profit_margin_percent Float    @default(5)
+  maintenance_mode      Boolean  @default(false)
+  updated_at            DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+model AppConfig {
+  id                String   @id @default("default")
+  username          String   @default("")
+  apiKey            String   @default("")
+  devApiKey         String   @default("")
+  webhookSecret     String   @default("")
+  testingMode       Boolean  @default(false)
+  adminUsername     String   @default("tomo")
+  adminPassword     String   @default("Tomsxx1999")
+  profitMarginType  String   @default("percent")
+  profitMarginValue Float    @default(5)
+  gameCheckSkus     Json     @default("{}")
+  disabledGames     Json     @default("[]")
+  googleClientId    String   @default("")
+  updatedAt         DateTime @updatedAt
+}
+
+model Buyer {
+  id           String        @id @default(uuid())
+  name         String
+  username     String        @unique
+  email        String?       @unique
+  googleId     String?       @unique @map("google_id")
+  whatsapp     String        @default("")
+  passwordHash String
+  balance      Int           @default(0)
+  token        String?       @unique
+  failedLogins Int           @default(0) @map("failed_logins")
+  lockedUntil  DateTime?     @map("locked_until")
+  createdAt    DateTime      @default(now())
+  deposits     Deposit[]
+  transactions Transaction[]
+}
+
+model Deposit {
+  id            String   @id
+  buyerId       String
+  buyer         Buyer    @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  buyerUsername String
+  buyerName     String
+  amount        Int
+  paymentMethod String
+  note          String   @default("")
+  status        String   @default("Pending")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([buyerId])
+  @@index([createdAt])
+}
+
+model Transaction {
+  id               String        @id @default(uuid())
+  invoice_number   String        @unique
+  user_id          String?
+  user             Buyer?        @relation(fields: [user_id], references: [id], onDelete: SetNull)
+  product_id       String?
+  product          Product?      @relation(fields: [product_id], references: [id], onDelete: SetNull)
+  target_account   String
+  amount           Int           @default(0)
+  payment_method   String        @default("QRIS")
+  payment_status   PaymentStatus @default(PENDING)
+  order_status     OrderStatus   @default(WAITING)
+  provider_ref_id  String        @unique
+  created_at       DateTime      @default(now())
+  updated_at       DateTime      @updatedAt
+
+  // Field tambahan kompatibilitas storefront & Digiflazz
+  buyerUsername    String?
+  gameId           String?
+  gameName         String        @default("")
+  buyer_sku_code   String        @default("")
+  product_name     String        @default("")
+  verifiedNickname String?
+  paidWithWallet   Boolean       @default(false)
+  buyerContact     String        @default("")
+  base_price       Int           @default(0)
+  status           String        @default("Pending")
+  rc               String?
+  message          String        @default("")
+  sn               String        @default("")
+  buyer_last_saldo Int?
+  testing          Boolean       @default(false)
+  raw              Json?
+
+  // Transfer Manual + Proteksi Keuangan Pemilik
+  flow_status         String    @default("PENDING_PAYMENT")
+  unique_code         Int       @default(0)
+  total_transfer      Int       @default(0)
+  bank_channel        String?
+  proof_mime          String?
+  proof_data          String?
+  proof_sha256        String?   @unique
+  bank_mutation_ref   String?   @unique
+  verified_by         String?
+  verified_at         DateTime?
+  reject_reason       String?
+  needs_extra_review  Boolean   @default(false)
+  supplier_dispatched Boolean   @default(false)
+  expires_at          DateTime?
+  paid_at             DateTime?
+  processed_at        DateTime?
+  completed_at        DateTime?
+
+  @@index([user_id])
+  @@index([product_id])
+  @@index([flow_status])
+  @@index([created_at])
+  @@map("transactions")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorRole  String   @map("actor_role")
+  actorName  String   @map("actor_name")
+  action     String
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  oldValue   Json?    @map("old_value")
+  newValue   Json?    @map("new_value")
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model WebhookLog {
+  id              String   @id @default(uuid())
+  receivedAt      DateTime @default(now())
+  event           String
+  txType          String?
+  userAgent       String?
+  signatureHeader String?
+  signatureStatus String
+  headers         Json
+  payload         Json
+
+  @@index([receivedAt])
+}
+
+model PricelistCache {
+  cmd       String   @id
+  data      Json
+  meta      Json?
+  updatedAt DateTime @updatedAt
+}
+
+model GameIdCache {
+  id          String   @id @default(uuid())
+  gameId      String   @map("game_id")
+  customerNo  String   @map("customer_no")
+  nickname    String?
+  status      String
+  rc          String?
+  message     String   @default("")
+  sn          String?
+  skuUsed     String   @map("sku_used")
+  raw         Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([gameId, customerNo])
+  @@map("game_id_cache")
+}
