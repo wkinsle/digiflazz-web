@@ -105,8 +105,9 @@ function switchView(viewName) {
   $$('.view-section').forEach((sec) =>
     sec.classList.toggle('active', sec.id === `view-${viewName}`)
   );
-  if (viewName === 'buyerpanel' && state.buyerToken) {
-    loadBuyerProfile();
+  if (viewName === 'buyerpanel') {
+    if (state.buyerToken) loadBuyerProfile();
+    ensureTurnstileRendered();
   }
   if (viewName === 'tracker') {
     loadTransactions();
@@ -130,6 +131,7 @@ function showAuthMode(mode = 'login') {
   const regCard = $('#buyer-register-card');
   if (loginCard) loginCard.hidden = mode !== 'login';
   if (regCard) regCard.hidden = mode !== 'register';
+  ensureTurnstileRendered();
 }
 
 function navigateRoute(route) {
@@ -185,6 +187,12 @@ function applyRoute(rawHash) {
     } else {
       switchView('buyer');
     }
+    return;
+  }
+  if (h.startsWith('/invoice/')) {
+    const refId = decodeURIComponent(h.slice('/invoice/'.length));
+    switchView('invoice');
+    loadInvoicePage(refId);
     return;
   }
   switchView('buyer');
@@ -302,6 +310,61 @@ function initGoogleSignIn(clientId) {
   }
 }
 
+function initTurnstileWidgets(siteKey) {
+  state.turnstileSiteKey = siteKey || '';
+  const fallback = $('#gc-captcha-fallback');
+  if (!siteKey) {
+    if (fallback) fallback.hidden = false;
+    return;
+  }
+  if (fallback) fallback.hidden = true;
+  ensureTurnstileRendered();
+}
+
+function ensureTurnstileRendered() {
+  const siteKey = state.turnstileSiteKey || state.config?.turnstileSiteKey || '';
+  if (!siteKey) return;
+  if (!window.turnstile) {
+    setTimeout(ensureTurnstileRendered, 400);
+    return;
+  }
+  state.turnstileTokens = state.turnstileTokens || { login: '', register: '', redeem: '' };
+  state.turnstileWidgets = state.turnstileWidgets || {};
+
+  const slots = [
+    { key: 'login', sel: '#turnstile-login' },
+    { key: 'register', sel: '#turnstile-register' },
+    { key: 'redeem', sel: '#turnstile-gc-redeem' },
+  ];
+  for (const s of slots) {
+    const el = $(s.sel);
+    if (!el || el.offsetParent === null) continue;
+    if (state.turnstileWidgets[s.key] !== undefined) continue;
+    state.turnstileWidgets[s.key] = window.turnstile.render(el, {
+      sitekey: siteKey,
+      theme: 'dark',
+      callback: (token) => {
+        state.turnstileTokens[s.key] = token;
+      },
+      'expired-callback': () => {
+        state.turnstileTokens[s.key] = '';
+      },
+    });
+  }
+}
+
+function resetTurnstileWidget(key) {
+  if (state.turnstileTokens) state.turnstileTokens[key] = '';
+  const wid = state.turnstileWidgets?.[key];
+  if (wid !== undefined && window.turnstile) {
+    try {
+      window.turnstile.reset(wid);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 async function handleGoogleCredentialResponse(response) {
   if (!response?.credential) return;
   const res = await apiFetch('/api/buyer/google-login', {
@@ -353,7 +416,15 @@ async function loadConfigAndStore() {
     if ($('#cfg-google-client-id')) {
       $('#cfg-google-client-id').value = state.config.googleClientId || '';
     }
+    const mc = state.config.membershipConfig || {};
+    if ($('#adm-mbr-tom-disc')) $('#adm-mbr-tom-disc').value = mc.tom?.discountPercent ?? 1;
+    if ($('#adm-mbr-tom-price')) $('#adm-mbr-tom-price').value = mc.tom?.price ?? 50000;
+    if ($('#adm-mbr-tomtom-disc')) $('#adm-mbr-tomtom-disc').value = mc.tomtom?.discountPercent ?? 2;
+    if ($('#adm-mbr-tomtom-price')) $('#adm-mbr-tomtom-price').value = mc.tomtom?.price ?? 100000;
+    if ($('#adm-mbr-tomtomtom-disc')) $('#adm-mbr-tomtomtom-disc').value = mc.tomtomtom?.discountPercent ?? 3;
+    if ($('#adm-mbr-tomtomtom-price')) $('#adm-mbr-tomtomtom-price').value = mc.tomtomtom?.price ?? 300000;
     initGoogleSignIn(state.config.googleClientId || '');
+    initTurnstileWidgets(state.config.turnstileSiteKey || '');
   }
 
   if (storeRes.data?.ok) {
@@ -443,6 +514,19 @@ function openGameOrder(gameId) {
   const serverField = $('#order-server-field');
   const zoneInput = $('#order-zone-id');
   const zoneSelect = $('#order-zone-select');
+  const passField = $('#order-password-field');
+  const passInput = $('#order-login-password');
+  const btnCheckId = $('#btn-check-game-id');
+  const isViaLogin = Boolean(game.needsPassword || game.inputMode === 'via_login');
+
+  if (passField && passInput) {
+    passField.hidden = !isViaLogin;
+    passInput.value = '';
+    passInput.required = isViaLogin;
+  }
+  if (btnCheckId) {
+    btnCheckId.hidden = isViaLogin || Boolean(game.isManualGame);
+  }
 
   if (game.needsServer) {
     serverField.hidden = false;
@@ -584,10 +668,162 @@ function updateCheckoutSummary() {
     ? formatRp(state.selectedProduct.sell_price)
     : 'Rp 0';
 
+  const passVal = $('#order-login-password')?.value || '';
+  const isViaLogin = Boolean(g && (g.needsPassword || g.inputMode === 'via_login'));
   const canOrder = Boolean(
-    g && state.selectedProduct && userId && (!g.needsServer || zoneId)
+    g &&
+      state.selectedProduct &&
+      userId &&
+      (!g.needsServer || zoneId) &&
+      (!isViaLogin || passVal)
   );
   $('#btn-submit-order').disabled = !canOrder;
+  updatePaymentTriggerUI();
+}
+
+function getPaymentMethodMeta(code) {
+  const c = String(code || 'QRIS').toUpperCase();
+  const map = {
+    SALDO_BUYER: {
+      code: 'SALDO_BUYER',
+      badge: 'WALLET',
+      badgeClass: 'is-wallet',
+      name: 'Saldo Tomsky',
+      sub: state.buyer ? `Saldo: ${formatRp(state.buyer.balance)}` : 'Login untuk pakai saldo',
+    },
+    QRIS: {
+      code: 'QRIS',
+      badge: 'QRIS',
+      badgeClass: '',
+      name: 'QRIS (Support All Payment)',
+      sub: 'Cukup dengan 1 HP, Unduh dan unggah QR kode ke Ewallet/mBanking milikmu.',
+    },
+    DANA: { code: 'DANA', badge: 'DANA', badgeClass: 'is-dana', name: 'DANA', sub: 'Transfer Manual E-Wallet' },
+    GOPAY: { code: 'GOPAY', badge: 'GOPAY', badgeClass: 'is-gopay', name: 'GoPay', sub: 'Transfer Manual E-Wallet' },
+    OVO: { code: 'OVO', badge: 'OVO', badgeClass: 'is-ovo', name: 'OVO', sub: 'Transfer Manual E-Wallet' },
+    BCA: { code: 'BCA', badge: 'BCA', badgeClass: 'is-bank', name: 'Transfer BCA', sub: 'Transfer Manual Bank' },
+    BRI: { code: 'BRI', badge: 'BRI', badgeClass: 'is-bank', name: 'Transfer BRI', sub: 'Transfer Manual Bank' },
+    MANDIRI: { code: 'MANDIRI', badge: 'MDR', badgeClass: 'is-bank', name: 'Transfer Mandiri', sub: 'Transfer Manual Bank' },
+    BNI: { code: 'BNI', badge: 'BNI', badgeClass: 'is-bank', name: 'Transfer BNI', sub: 'Transfer Manual Bank' },
+  };
+  return map[c] || map.QRIS;
+}
+
+function updatePaymentTriggerUI() {
+  const badgeEl = $('#pay-trigger-badge');
+  const nameEl = $('#pay-trigger-name');
+  const subEl = $('#pay-trigger-sub');
+  const priceEl = $('#pay-trigger-price');
+  if (!badgeEl || !nameEl || !subEl || !priceEl) return;
+
+  const meta = getPaymentMethodMeta(state.selectedPayment);
+  badgeEl.className = `pay-mini-badge ${meta.badgeClass}`.trim();
+  badgeEl.textContent = meta.badge;
+  nameEl.textContent = meta.name;
+  subEl.textContent = meta.sub;
+  priceEl.textContent = state.selectedProduct ? formatRp(state.selectedProduct.sell_price) : '';
+}
+
+function openPaymentModal() {
+  const modal = $('#payment-modal');
+  const body = $('#payment-modal-body');
+  if (!modal || !body) return;
+
+  const price = state.selectedProduct ? Number(state.selectedProduct.sell_price || 0) : 0;
+  const priceLabel = price > 0 ? formatRp(price) : 'Pilih produk';
+  const buyerBal = state.buyer ? Number(state.buyer.balance || 0) : 0;
+  const walletLoggedIn = Boolean(state.buyer);
+  const walletEnough = walletLoggedIn && (price === 0 || buyerBal >= price);
+
+  const walletRowHtml = `
+    <div class="pay-modal-group-title">Saldo Tomsky</div>
+    <div class="pay-option-row ${!walletEnough ? 'is-disabled' : ''} ${state.selectedPayment === 'SALDO_BUYER' ? 'active' : ''}" data-pay-option="${walletEnough ? 'SALDO_BUYER' : ''}">
+      <div class="pay-option-left">
+        <span class="pay-mini-badge is-wallet">WALLET</span>
+        <div class="pay-option-info">
+          <strong>Saldo Tomsky</strong>
+          <small>${walletLoggedIn ? `Saldo Anda: ${formatRp(buyerBal)}` : 'Saldo terpotong otomatis'}</small>
+        </div>
+      </div>
+      <div class="pay-option-right">
+        ${
+          !walletLoggedIn
+            ? `<span class="pay-insufficient">Belum login</span><button type="button" class="btn-pay-topup" data-pay-action="login">Masuk</button>`
+            : !walletEnough
+              ? `<span class="pay-insufficient">Saldo tidak cukup</span><button type="button" class="btn-pay-topup" data-pay-action="topup">Top Up</button>`
+              : `<span class="pay-option-price">${escapeHtml(priceLabel)}</span>`
+        }
+      </div>
+    </div>
+  `;
+
+  const qrisMeta = getPaymentMethodMeta('QRIS');
+  const qrisRowHtml = `
+    <div class="pay-modal-group-title">QRIS (Rekomendasi)</div>
+    <button type="button" class="pay-option-row ${state.selectedPayment === 'QRIS' ? 'active' : ''}" data-pay-option="QRIS">
+      <span class="pay-ribbon-cheapest">TERMURAH</span>
+      <div class="pay-option-left">
+        <span class="pay-mini-badge">QRIS</span>
+        <div class="pay-option-info">
+          <strong>${escapeHtml(qrisMeta.name)}</strong>
+          <small>${escapeHtml(qrisMeta.sub)}</small>
+        </div>
+      </div>
+      <div class="pay-option-right">
+        <span class="pay-option-price">${escapeHtml(priceLabel)}</span>
+      </div>
+    </button>
+  `;
+
+  const otherCodes = ['DANA', 'GOPAY', 'OVO', 'BCA', 'BRI', 'MANDIRI', 'BNI'];
+  const otherRowsHtml = `
+    <div class="pay-modal-group-title">E-Wallet / Dompet Digital &amp; Transfer Bank</div>
+    ${otherCodes
+      .map((code) => {
+        const m = getPaymentMethodMeta(code);
+        return `
+          <button type="button" class="pay-option-row ${state.selectedPayment === code ? 'active' : ''}" data-pay-option="${code}">
+            <div class="pay-option-left">
+              <span class="pay-mini-badge ${m.badgeClass}">${escapeHtml(m.badge)}</span>
+              <div class="pay-option-info">
+                <strong>${escapeHtml(m.name)}</strong>
+                <small>${escapeHtml(m.sub)}</small>
+              </div>
+            </div>
+            <div class="pay-option-right">
+              <span class="pay-option-price">${escapeHtml(priceLabel)}</span>
+            </div>
+          </button>
+        `;
+      })
+      .join('')}
+  `;
+
+  body.innerHTML = walletRowHtml + qrisRowHtml + otherRowsHtml;
+
+  body.querySelectorAll('[data-pay-option]').forEach((el) => {
+    const code = el.getAttribute('data-pay-option');
+    if (!code) return;
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-pay-action]')) return;
+      state.selectedPayment = code;
+      updatePaymentTriggerUI();
+      updateCheckoutSummary();
+      modal.hidden = true;
+    });
+  });
+
+  body.querySelectorAll('[data-pay-action]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const action = btn.getAttribute('data-pay-action');
+      modal.hidden = true;
+      if (action === 'topup') navigateRoute('/profile');
+      if (action === 'login') navigateRoute('/login');
+    });
+  });
+
+  modal.hidden = false;
 }
 
 async function handleCheckGameId(e) {
@@ -647,7 +883,7 @@ async function handleSubmitOrder() {
 
   const btn = $('#btn-submit-order');
   btn.disabled = true;
-  btn.textContent = 'Memproses ke Digiflazz...';
+  btn.textContent = 'Memproses pesanan...';
 
   const res = await apiFetch('/api/transaction', {
     method: 'POST',
@@ -656,6 +892,7 @@ async function handleSubmitOrder() {
       buyer_sku_code: p.buyer_sku_code,
       userId: $('#order-user-id').value.trim(),
       zoneId: getZoneValue(),
+      loginPassword: $('#order-login-password')?.value || '',
       paymentMethod: state.selectedPayment,
       buyerContact: $('#order-contact').value.trim(),
       verifiedNickname: state.verifiedNickname,
@@ -666,15 +903,280 @@ async function handleSubmitOrder() {
   btn.textContent = 'Beli Sekarang';
 
   if (res.data?.transaction) {
-    showReceiptModal(res.data.transaction, res.data.paymentAccount || null);
-    showToast(
-      res.data.manualPayment
-        ? `Order dibuat! Transfer ${formatRp(res.data.transaction.total_transfer)}`
-        : `Transaksi diproses (${res.data.transaction.ref_id})`
-    );
+    const txRes = res.data.transaction;
+    state.activeInvoice = {
+      transaction: txRes,
+      paymentAccount: res.data.paymentAccount || null,
+    };
+    if (res.data.manualPayment) {
+      showToast(`Order dibuat! Transfer ${formatRp(txRes.total_transfer)}`);
+    } else if (String(txRes.status || '').toLowerCase() === 'gagal') {
+      showToast('Transaksi gagal. Saldo telah dikembalikan ke akun Anda.', 'err');
+    } else {
+      showToast(`Transaksi diproses (${txRes.ref_id})`);
+    }
     if (state.buyerToken) loadBuyerProfile();
+    navigateRoute(`/invoice/${encodeURIComponent(txRes.ref_id)}`);
   } else {
     showToast(res.data?.error || 'Transaksi gagal', 'err');
+  }
+}
+
+async function loadInvoicePage(refId) {
+  const wrap = $('#invoice-page-content');
+  if (!wrap) return;
+  if (state.invoiceTimer) {
+    clearInterval(state.invoiceTimer);
+    state.invoiceTimer = null;
+  }
+
+  if (state.activeInvoice?.transaction?.ref_id === refId) {
+    renderInvoicePage(state.activeInvoice.transaction, state.activeInvoice.paymentAccount);
+  } else {
+    wrap.innerHTML = `<div class="inv-card">Memuat invoice <code>${escapeHtml(refId)}</code>...</div>`;
+  }
+
+  const res = await apiFetch(`/api/orders/${encodeURIComponent(refId)}/invoice`);
+  if (res.data?.ok && res.data.transaction) {
+    state.activeInvoice = {
+      transaction: res.data.transaction,
+      paymentAccount: res.data.paymentAccount || null,
+    };
+    renderInvoicePage(res.data.transaction, res.data.paymentAccount || null);
+  } else if (!state.activeInvoice || state.activeInvoice.transaction?.ref_id !== refId) {
+    wrap.innerHTML = `
+      <div class="inv-card">
+        <h3>Invoice Tidak Ditemukan</h3>
+        <p style="color:var(--text-muted);">${escapeHtml(res.data?.error || 'Pastikan Anda sudah login dengan akun pembuat pesanan.')}</p>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.location.hash='#/'">Kembali ke Beranda</button>
+      </div>
+    `;
+  }
+}
+
+function renderInvoicePage(tx, paymentAccount = null) {
+  const wrap = $('#invoice-page-content');
+  if (!wrap || !tx) return;
+  if (state.invoiceTimer) {
+    clearInterval(state.invoiceTimer);
+    state.invoiceTimer = null;
+  }
+
+  const isPendingPay = tx.flow_status === 'PENDING_PAYMENT';
+  const isWaitingVerif = tx.flow_status === 'WAITING_VERIFICATION';
+  const acc =
+    paymentAccount ||
+    (state.paymentAccounts || []).find((a) => a.code === (tx.bank_channel || tx.payment_method));
+  const payMeta = getPaymentMethodMeta(tx.bank_channel || tx.payment_method);
+
+  const gameObj = (state.games || []).find((g) => g.id === tx.gameId);
+  const thumbUrl = gameObj?.thumbnail || '/images/logo.png';
+
+  const statusLabel = isPendingPay
+    ? 'Belum Dibayar'
+    : isWaitingVerif
+      ? 'Menunggu Verifikasi'
+      : tx.status;
+  const statusCls = isPendingPay ? 'pending' : statusTagClass(tx.status);
+
+  const totalBayar = Number(tx.total_transfer || tx.sell_price || 0);
+  const hargaLayanan = Number(tx.sell_price || 0);
+  const kodeUnik = Number(tx.unique_code || 0);
+
+  const countdownHtml = isPendingPay
+    ? `
+      <div class="inv-card inv-countdown-card">
+        <div class="inv-countdown-title">Selesaikan Pembayaran Dalam:</div>
+        <div class="inv-countdown-boxes" id="inv-countdown-timer">
+          <span class="inv-time-pill" id="inv-min">--</span> Menit
+          <span class="inv-time-pill" id="inv-sec">--</span> Detik
+        </div>
+      </div>`
+    : '';
+
+  let paymentCardHtml = '';
+  if (isPendingPay && acc) {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note">Mohon bayar sesuai nominal yang tertera agar pesanan cepat diproses</p>
+        <div style="margin-bottom:8px;">
+          <span class="pay-mini-badge ${payMeta.badgeClass}" style="height:34px;font-size:0.85rem;padding:0 14px;">${escapeHtml(acc.label)}</span>
+        </div>
+        ${acc.qrImage ? `<img src="${escapeHtml(acc.qrImage)}" alt="QRIS Tomsky Shop" class="inv-qris-img" />` : ''}
+        <div class="inv-transfer-box">
+          <div class="inv-copy-row">
+            <span>Tujuan / No. Rekening</span>
+            <div>
+              <strong>${escapeHtml(acc.accountNo)}</strong>
+              ${acc.accountNo && acc.accountNo !== 'SCAN QRIS' ? `<button type="button" class="btn btn-ghost btn-xs btn-inv-copy" data-copy="${escapeHtml(acc.accountNo)}" style="margin-left:6px;">Salin</button>` : ''}
+            </div>
+          </div>
+          <div class="inv-copy-row">
+            <span>Atas Nama</span>
+            <strong>${escapeHtml(acc.accountName)}</strong>
+          </div>
+          <div class="inv-copy-row">
+            <span>Nominal Transfer (Persis)</span>
+            <div>
+              <span class="inv-total-highlight">${formatRp(totalBayar)}</span>
+              <button type="button" class="btn btn-ghost btn-xs btn-inv-copy" data-copy="${totalBayar}" style="margin-left:6px;">Salin Nominal</button>
+            </div>
+          </div>
+          ${kodeUnik > 0 ? `<div class="inv-copy-row"><span>Kode Unik</span><small style="color:var(--text-muted);">+${kodeUnik} (sudah termasuk di nominal)</small></div>` : ''}
+        </div>
+        <form id="inv-upload-proof-form" class="inv-upload-form">
+          <label style="font-size:0.82rem;font-weight:600;">Upload Bukti Transfer (JPG/PNG, maks 2MB):</label>
+          <input type="file" id="inv-proof-file" accept="image/jpeg,image/png" required />
+          <button type="submit" id="btn-inv-upload-proof" class="btn btn-primary btn-sm">Kirim Bukti Pembayaran</button>
+        </form>
+      </div>`;
+  } else if (isWaitingVerif) {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note" style="color:#fde047;font-weight:700;">Bukti pembayaran sudah diterima. Menunggu verifikasi Admin.</p>
+      </div>`;
+  } else if (tx.status === 'Sukses') {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note" style="color:#34d399;font-weight:700;">Pembayaran Lunas &amp; Pesanan Sukses!</p>
+        ${tx.sn ? `<div class="inv-transfer-box"><div class="inv-copy-row"><span>SN / Token</span><div><code>${escapeHtml(tx.sn)}</code> <button type="button" class="btn btn-ghost btn-xs btn-inv-copy" data-copy="${escapeHtml(tx.sn)}">Salin</button></div></div></div>` : ''}
+      </div>`;
+  } else if (tx.status === 'Gagal') {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note" style="color:#f87171;font-weight:700;">Transaksi Gagal. Jika Anda membayar dengan Saldo Tomsky, saldo telah dikembalikan otomatis.</p>
+      </div>`;
+  } else {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note">Pesanan sedang diproses oleh sistem. Klik Refresh Status untuk cek pembaruan.</p>
+        <button type="button" id="btn-inv-refresh-top" class="btn btn-secondary btn-sm">Refresh Status</button>
+      </div>`;
+  }
+
+  wrap.innerHTML = `
+    <div class="inv-main-col">
+      ${countdownHtml}
+      ${paymentCardHtml}
+      <div class="inv-card">
+        <div class="inv-summary-head">
+          <h3>Ringkasan Pesanan</h3>
+          <div style="display:flex;gap:8px;">
+            <button type="button" id="btn-inv-refresh" class="btn btn-ghost btn-xs">Refresh Status</button>
+            <button type="button" id="btn-inv-print" class="btn btn-secondary btn-xs">Cetak Faktur</button>
+          </div>
+        </div>
+        <div class="inv-meta-lines">
+          <div>Nomor Faktur : <code>${escapeHtml(tx.ref_id)}</code> <button type="button" class="btn btn-ghost btn-xs btn-inv-copy" data-copy="${escapeHtml(tx.ref_id)}">Salin</button></div>
+          <div>Tanggal Pemesanan : <span>${escapeHtml(new Date(tx.createdAt).toLocaleString('id-ID'))}</span></div>
+          <div>Status : <span class="status-tag ${statusCls}">${escapeHtml(statusLabel)}</span></div>
+        </div>
+        <div class="inv-item-box">
+          <img src="${escapeHtml(thumbUrl)}" alt="" class="inv-item-thumb" onerror="this.style.display='none'" />
+          <div>
+            <strong>${escapeHtml(tx.gameName || 'Produk Digital')}</strong>
+            <div style="font-size:0.84rem;color:var(--text-muted);">${escapeHtml(tx.product_name)}</div>
+          </div>
+        </div>
+        <div class="inv-kv-list">
+          <div class="inv-kv-row"><span>Data</span><strong>${escapeHtml(tx.customer_no)}${tx.verifiedNickname ? ` (${escapeHtml(tx.verifiedNickname)})` : ''}</strong></div>
+          ${tx.buyerContact ? `<div class="inv-kv-row"><span>Nomor WhatsApp</span><strong>${escapeHtml(tx.buyerContact)}</strong></div>` : ''}
+          <div class="inv-kv-row"><span>Metode Pembayaran</span><strong>${escapeHtml(payMeta.name)}</strong></div>
+          <div class="inv-kv-divider"></div>
+          <div class="inv-kv-row"><span>Harga Layanan</span><strong>${formatRp(hargaLayanan)}</strong></div>
+          ${kodeUnik > 0 ? `<div class="inv-kv-row"><span>Kode Unik</span><strong>+${formatRp(kodeUnik)}</strong></div>` : ''}
+          <div class="inv-kv-row inv-kv-total"><span>Total Pembayaran</span><strong>${formatRp(totalBayar)}</strong></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="inv-side-col">
+      <div class="inv-side-banner">
+        <h4>Gabung Komunitas</h4>
+        <p>Dapatkan info promo dan update stok terbaru Tomsky Shop lewat WhatsApp.</p>
+        <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Gabung Sekarang</a>
+      </div>
+      <div class="inv-side-banner">
+        <h4>Ada Kendala?</h4>
+        <p>Jika ada kendala pemesanan atau pembayaran, silakan hubungi CS kami!</p>
+        <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Pusat Bantuan</a>
+      </div>
+      <div class="inv-side-banner">
+        <h4>Ikuti sosial media kami!</h4>
+        <div class="inv-social-row">
+          <a href="https://www.instagram.com/mlbbid_storee" target="_blank" rel="noopener noreferrer" class="inv-social-btn" title="Instagram">IG</a>
+          <a href="https://www.facebook.com/tomskyshop" target="_blank" rel="noopener noreferrer" class="inv-social-btn" title="Facebook">FB</a>
+          <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="inv-social-btn" title="WhatsApp">WA</a>
+        </div>
+      </div>
+    </aside>
+  `;
+
+  if (isPendingPay) {
+    const expiresMs = tx.expires_at
+      ? new Date(tx.expires_at).getTime()
+      : new Date(tx.createdAt).getTime() + 30 * 60 * 1000;
+    const tick = () => {
+      const diff = Math.max(0, Math.floor((expiresMs - Date.now()) / 1000));
+      const mEl = $('#inv-min');
+      const sEl = $('#inv-sec');
+      if (!mEl || !sEl) return;
+      mEl.textContent = String(Math.floor(diff / 60)).padStart(2, '0');
+      sEl.textContent = String(diff % 60).padStart(2, '0');
+    };
+    tick();
+    state.invoiceTimer = setInterval(tick, 1000);
+  }
+
+  wrap.querySelectorAll('.btn-inv-copy').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(btn.getAttribute('data-copy') || '');
+        showToast('Disalin ke clipboard!');
+      } catch {
+        showToast('Gagal menyalin', 'err');
+      }
+    });
+  });
+
+  const btnPrint = $('#btn-inv-print');
+  if (btnPrint) btnPrint.addEventListener('click', () => window.print());
+
+  const refreshHandler = async () => {
+    await loadInvoicePage(tx.ref_id);
+    if (state.buyerToken) loadBuyerProfile();
+    showToast('Status invoice diperbarui.');
+  };
+  const btnRef = $('#btn-inv-refresh');
+  if (btnRef) btnRef.addEventListener('click', refreshHandler);
+  const btnRefTop = $('#btn-inv-refresh-top');
+  if (btnRefTop) btnRefTop.addEventListener('click', refreshHandler);
+
+  const upForm = $('#inv-upload-proof-form');
+  if (upForm) {
+    upForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = $('#inv-proof-file')?.files?.[0];
+      if (!file) return;
+      const btn = $('#btn-inv-upload-proof');
+      btn.disabled = true;
+      btn.textContent = 'Mengupload...';
+      const fd = new FormData();
+      fd.append('proof', file);
+      const up = await apiFetch(`/api/orders/${encodeURIComponent(tx.ref_id)}/upload-proof`, {
+        method: 'POST',
+        body: fd,
+      });
+      btn.disabled = false;
+      btn.textContent = 'Kirim Bukti Pembayaran';
+      if (up.data?.ok && up.data.transaction) {
+        showToast(up.data.message || 'Bukti transfer berhasil dikirim!');
+        state.activeInvoice = { transaction: up.data.transaction, paymentAccount: acc };
+        renderInvoicePage(up.data.transaction, acc);
+      } else {
+        showToast(up.data?.error || 'Gagal upload bukti', 'err');
+      }
+    });
   }
 }
 
@@ -710,7 +1212,6 @@ function showReceiptModal(tx, paymentAccount = null) {
     <div class="sum-row"><span>Nickname</span><strong>${escapeHtml(tx.verifiedNickname || '-')}</strong></div>
     <div class="sum-row"><span>Harga Produk</span><strong>${formatRp(tx.sell_price)}</strong></div>
     <div class="sum-row"><span>Status</span><span class="status-tag ${statusTagClass(tx.status)}">${escapeHtml(tx.status)}</span></div>
-    <div class="sum-row"><span>RC / Pesan</span><span>${escapeHtml(tx.rc || '-')} — ${escapeHtml(tx.message || '-')}</span></div>
     <div class="sum-row"><span>SN / Token</span><code>${escapeHtml(tx.sn || '-')}</code></div>
     ${manualBox}
   `;
@@ -894,7 +1395,47 @@ async function loadAdminCachedPricelist() {
       .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.shortName || g.name)}</option>`)
       .join('');
   }
+  renderCustomGamesAdminList();
   renderAdminProductsTable();
+}
+
+function renderCustomGamesAdminList() {
+  const wrap = $('#admin-custom-games-list');
+  if (!wrap) return;
+  const customs = (state.games || []).filter((g) => g.isCustomGame);
+  if (!customs.length) {
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.innerHTML = `
+    <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:6px;">Kategori Game Custom (Non-Digiflazz):</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      ${customs
+        .map(
+          (g) => `
+          <span class="status-tag pending" style="display:inline-flex;align-items:center;gap:6px;">
+            ${escapeHtml(g.name)} (${escapeHtml(g.inputMode)})
+            <button type="button" class="btn btn-ghost btn-xs btn-del-custom-game" data-id="${escapeHtml(g.id)}" style="padding:0 4px;">&times;</button>
+          </span>`
+        )
+        .join('')}
+    </div>
+  `;
+  wrap.querySelectorAll('.btn-del-custom-game').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Hapus kategori game custom ini?')) return;
+      const r = await apiFetch(`/api/admin/games/${encodeURIComponent(btn.dataset.id)}`, {
+        method: 'DELETE',
+      });
+      if (r.data?.ok) {
+        showToast('Kategori game dihapus.');
+        await loadConfigAndStore();
+        renderCustomGamesAdminList();
+      } else {
+        showToast(r.data?.error || 'Gagal menghapus game', 'err');
+      }
+    });
+  });
 }
 
 function renderAdminProductsTable() {
@@ -1107,6 +1648,52 @@ async function saveGameSkus() {
   }
 }
 
+async function openLoginVaultModal(refId) {
+  const res = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/credentials`);
+  if (!res.data?.ok) {
+    showToast(res.data?.error || 'Gagal membuka data login', 'err');
+    return;
+  }
+  const body = $('#receipt-body');
+  if (!body) return;
+  body.innerHTML = `
+    <div style="padding:10px;border-radius:8px;background:rgba(16,185,129,0.1);border:1px solid rgba(16,185,129,0.3);margin-bottom:12px;font-size:0.82rem;color:#34d399;">
+      🔒 Kredensial didekripsi khusus Admin. Hapus setelah order selesai!
+    </div>
+    <div class="sum-row"><span>Invoice</span><code>${escapeHtml(refId)}</code></div>
+    <div class="sum-row"><span>Email / Akun</span><div><code>${escapeHtml(res.data.email)}</code> <button type="button" class="btn btn-ghost btn-xs btn-copy-cred" data-val="${escapeHtml(res.data.email)}">Salin</button></div></div>
+    <div class="sum-row"><span>Password</span><div><code>${escapeHtml(res.data.password)}</code> <button type="button" class="btn btn-ghost btn-xs btn-copy-cred" data-val="${escapeHtml(res.data.password)}">Salin</button></div></div>
+    <div style="margin-top:14px;">
+      <button type="button" id="btn-wipe-vault" class="btn btn-danger btn-sm">🗑️ Hapus Data Login (Sudah Selesai)</button>
+    </div>
+  `;
+  body.querySelectorAll('.btn-copy-cred').forEach((b) => {
+    b.addEventListener('click', async () => {
+      await navigator.clipboard.writeText(b.dataset.val || '');
+      showToast('Disalin!');
+    });
+  });
+  const btnWipe = $('#btn-wipe-vault');
+  if (btnWipe) {
+    btnWipe.addEventListener('click', async () => {
+      if (!confirm('Hapus permanen data email & password dari order ini?')) return;
+      const wr = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/credentials`, {
+        method: 'DELETE',
+      });
+      if (wr.data?.ok) {
+        showToast('Data login dihapus permanen!');
+        $('#receipt-modal').hidden = true;
+        loadAdminTransactions();
+      } else {
+        showToast(wr.data?.error || 'Gagal menghapus data login', 'err');
+      }
+    });
+  }
+  const btnRefStatus = $('#btn-receipt-check-status');
+  if (btnRefStatus) btnRefStatus.hidden = true;
+  $('#receipt-modal').hidden = false;
+}
+
 async function loadAdminTransactions() {
   const res = await apiFetch('/api/transactions');
   if (!res.data?.ok) return;
@@ -1146,11 +1733,20 @@ async function loadAdminTransactions() {
         <td>${formatRp(tx.sell_price)}</td>
         <td><span class="status-tag ${statusTagClass(tx.status)}">${escapeHtml(tx.status)}</span></td>
         <td><code>${escapeHtml(tx.sn || tx.message || '-')}</code></td>
-        <td><button type="button" class="btn btn-secondary btn-xs btn-admin-cek-tx" data-ref="${escapeHtml(tx.ref_id)}">Cek Status</button></td>
+        <td>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-xs btn-admin-cek-tx" data-ref="${escapeHtml(tx.ref_id)}">Cek Status</button>
+            ${tx.hasLoginVault ? `<button type="button" class="btn btn-primary btn-xs btn-view-vault" data-ref="${escapeHtml(tx.ref_id)}">🔐 Akun</button>` : ''}
+          </div>
+        </td>
       </tr>
     `
     )
     .join('');
+
+  tbody.querySelectorAll('.btn-view-vault').forEach((btn) => {
+    btn.addEventListener('click', () => openLoginVaultModal(btn.dataset.ref));
+  });
 
   $$('.btn-admin-cek-tx').forEach((btn) => {
     btn.addEventListener('click', () => checkTxStatus(btn.dataset.ref));
@@ -1235,6 +1831,7 @@ function updateBuyerUI() {
     $('#buyer-auth-screen').hidden = false;
     $('#buyer-dashboard-content').hidden = true;
   }
+  updatePaymentTriggerUI();
 }
 
 async function loadBuyerProfile() {
@@ -1256,7 +1853,48 @@ async function loadBuyerProfile() {
 
   const deposits = res.data.deposits || [];
   const txs = res.data.transactions || [];
+  const membershipRequests = res.data.membershipRequests || [];
+  const giftCards = res.data.giftCards || [];
   $('#bp-total-tx').textContent = txs.length;
+
+  // Profile summary, tier badge & edit fields
+  const tier = String(state.buyer.membershipTier || 'regular').toLowerCase();
+  const mc = state.config?.membershipConfig || {};
+  const tierMap = {
+    regular: { label: 'Regular', disc: 0, cls: '' },
+    tom: { label: mc.tom?.name || 'Tier Tom', disc: mc.tom?.discountPercent ?? 1, cls: 'tier-tom' },
+    tomtom: { label: mc.tomtom?.name || 'Tier TomTom', disc: mc.tomtom?.discountPercent ?? 2, cls: 'tier-tomtom' },
+    tomtomtom: { label: mc.tomtomtom?.name || 'Tier TomTomTom', disc: mc.tomtomtom?.discountPercent ?? 3, cls: 'tier-tomtomtom' },
+  };
+  const tierInfo = tierMap[tier] || tierMap.regular;
+
+  if ($('#bp-avatar-initial')) {
+    $('#bp-avatar-initial').textContent = (state.buyer.name || 'T').charAt(0).toUpperCase();
+  }
+  if ($('#bp-tier-badge')) {
+    $('#bp-tier-badge').className = `bp-tier-badge ${tierInfo.cls}`.trim();
+    $('#bp-tier-badge').textContent = tierInfo.label;
+  }
+  if ($('#bp-mbr-badge-lg')) {
+    $('#bp-mbr-badge-lg').className = `bp-tier-badge ${tierInfo.cls}`.trim();
+    $('#bp-mbr-badge-lg').textContent = tierInfo.label;
+  }
+  if ($('#bp-mbr-current')) {
+    $('#bp-mbr-current').textContent = `${tierInfo.label} (Potongan ${tierInfo.disc}% Margin)`;
+  }
+  if ($('#bp-phone-text')) $('#bp-phone-text').textContent = `📱 ${state.buyer.whatsapp || '-'}`;
+  if ($('#bp-email-text')) $('#bp-email-text').textContent = `✉️ ${state.buyer.email || '-'}`;
+  if ($('#bp-edit-name')) $('#bp-edit-name').value = state.buyer.name || '';
+  if ($('#bp-edit-email')) $('#bp-edit-email').value = state.buyer.email || '';
+  if ($('#bp-edit-wa')) $('#bp-edit-wa').value = state.buyer.whatsapp || '';
+
+  // Transaction counters
+  const cntPending = txs.filter((t) => String(t.status).toLowerCase() === 'pending').length;
+  const cntSuccess = txs.filter((t) => String(t.status).toLowerCase() === 'sukses').length;
+  const cntFailed = txs.filter((t) => String(t.status).toLowerCase() === 'gagal').length;
+  if ($('#bp-cnt-pending')) $('#bp-cnt-pending').textContent = cntPending;
+  if ($('#bp-cnt-success')) $('#bp-cnt-success').textContent = cntSuccess;
+  if ($('#bp-cnt-failed')) $('#bp-cnt-failed').textContent = cntFailed;
 
   const depBody = $('#bp-deposits-tbody');
   depBody.innerHTML = deposits.length
@@ -1290,16 +1928,224 @@ async function loadBuyerProfile() {
           (t) => `
       <tr>
         <td>${new Date(t.createdAt).toLocaleString('id-ID')}</td>
-        <td><code>${escapeHtml(t.ref_id)}</code></td>
+        <td><a href="#/invoice/${encodeURIComponent(t.ref_id)}" style="color:#2dd4bf;text-decoration:none;"><code>${escapeHtml(t.ref_id)}</code></a></td>
         <td>${escapeHtml(t.product_name)}</td>
         <td><code>${escapeHtml(t.customer_no)}</code></td>
         <td>${formatRp(t.sell_price)}</td>
         <td><span class="status-tag ${statusTagClass(t.status)}">${escapeHtml(t.status)}</span></td>
-        <td><code>${escapeHtml(t.sn || t.message || '-')}</code></td>
+        <td><code>${escapeHtml(t.sn || '-')}</code></td>
       </tr>`
         )
         .join('')
     : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada transaksi top-up.</td></tr>`;
+
+  renderMembershipSection(membershipRequests);
+  renderGiftCardsSection(giftCards);
+}
+
+function switchBuyerTab(tabName) {
+  $$('.bp-nav-btn[data-bptab]').forEach((btn) =>
+    btn.classList.toggle('active', btn.dataset.bptab === tabName)
+  );
+  $$('.bp-tab-panel').forEach((panel) =>
+    panel.classList.toggle('active', panel.id === `bptab-${tabName}`)
+  );
+  if (tabName === 'giftcard') {
+    if (!state.gcCaptchaToken) loadGiftCardCaptcha();
+    ensureTurnstileRendered();
+  }
+}
+
+function renderMembershipSection(requests = []) {
+  const grid = $('#bp-membership-tiers');
+  if (!grid) return;
+  const mc = state.config?.membershipConfig || {};
+  const tiers = [
+    { id: 'tom', name: mc.tom?.name || 'Tier Tom', disc: mc.tom?.discountPercent ?? 1, price: mc.tom?.price ?? 50000 },
+    { id: 'tomtom', name: mc.tomtom?.name || 'Tier TomTom', disc: mc.tomtom?.discountPercent ?? 2, price: mc.tomtom?.price ?? 100000 },
+    { id: 'tomtomtom', name: mc.tomtomtom?.name || 'Tier TomTomTom', disc: mc.tomtomtom?.discountPercent ?? 3, price: mc.tomtomtom?.price ?? 300000 },
+  ];
+
+  grid.innerHTML = tiers
+    .map(
+      (t) => `
+      <button type="button" class="mbr-tier-card ${state.selectedUpgradeTier === t.id ? 'active' : ''}" data-tier="${t.id}" data-price="${t.price}">
+        <strong>${escapeHtml(t.name)}</strong>
+        <span class="mbr-tier-disc">Potongan ${escapeHtml(t.disc)}% Margin</span>
+        <span class="mbr-tier-price">${formatRp(t.price)}</span>
+      </button>`
+    )
+    .join('');
+
+  const submitBtn = $('#btn-bp-mbr-submit');
+  const syncBtn = () => {
+    const picked = tiers.find((x) => x.id === state.selectedUpgradeTier);
+    if (submitBtn) {
+      submitBtn.disabled = !picked;
+      submitBtn.textContent = picked
+        ? `Upgrade ke ${picked.name} (${formatRp(picked.price)})`
+        : 'Pilih Tier Dulu';
+    }
+  };
+  syncBtn();
+
+  grid.querySelectorAll('.mbr-tier-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      state.selectedUpgradeTier = card.dataset.tier;
+      grid.querySelectorAll('.mbr-tier-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+      syncBtn();
+    });
+  });
+
+  const reqBody = $('#bp-mbr-requests-tbody');
+  if (reqBody) {
+    reqBody.innerHTML = requests.length
+      ? requests
+          .map(
+            (r) => `
+        <tr>
+          <td><code>${escapeHtml(r.id)}</code></td>
+          <td>${escapeHtml(r.targetTier.toUpperCase())}</td>
+          <td>${formatRp(r.amount)}</td>
+          <td>${escapeHtml(r.paymentMethod)}</td>
+          <td><span class="status-tag ${statusTagClass(r.status)}">${escapeHtml(r.status)}</span></td>
+        </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="5" style="text-align:center;color:var(--text-muted)">Belum ada permintaan upgrade.</td></tr>`;
+  }
+}
+
+async function loadGiftCardCaptcha() {
+  const res = await apiFetch('/api/captcha');
+  if (res.data?.ok) {
+    state.gcCaptchaToken = res.data.captchaToken;
+    const img = $('#gc-captcha-img');
+    if (img) img.src = res.data.svgDataUri;
+    if ($('#gc-captcha-answer')) $('#gc-captcha-answer').value = '';
+  }
+}
+
+function initScratchCanvas(canvas) {
+  if (!canvas || canvas.dataset.init === '1') return;
+  canvas.dataset.init = '1';
+  const ctx = canvas.getContext('2d');
+  const w = (canvas.width = 280);
+  const h = (canvas.height = 54);
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, '#94a3b8');
+  grad.addColorStop(0.5, '#e2e8f0');
+  grad.addColorStop(1, '#64748b');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 2;
+  for (let x = -20; x < w + 20; x += 18) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 24, h);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('✨ GOSOK DI SINI UNTUK LIHAT KODE ✨', w / 2, h / 2);
+
+  let scratching = false;
+  let moves = 0;
+  const scratchAt = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * w;
+    const y = ((e.clientY - rect.top) / rect.height) * h;
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.arc(x, y, 16, 0, Math.PI * 2);
+    ctx.fill();
+    moves++;
+    if (moves % 6 === 0) {
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let cleared = 0;
+      for (let i = 3; i < data.length; i += 16) {
+        if (data[i] < 128) cleared++;
+      }
+      if (cleared / (data.length / 16) > 0.42) {
+        canvas.classList.add('is-revealed');
+      }
+    }
+  };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    scratching = true;
+    canvas.setPointerCapture(e.pointerId);
+    scratchAt(e);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (scratching) scratchAt(e);
+  });
+  canvas.addEventListener('pointerup', () => (scratching = false));
+  canvas.addEventListener('pointercancel', () => (scratching = false));
+}
+
+function renderGiftCardsSection(giftCards = []) {
+  const wrap = $('#bp-giftcards-list');
+  if (!wrap) return;
+  if (!giftCards.length) {
+    wrap.innerHTML = `<div style="color:var(--text-muted);font-size:0.86rem;">Belum ada Gift Card. Beli Gift Card baru di bawah!</div>`;
+    return;
+  }
+
+  wrap.innerHTML = giftCards
+    .map((gc) => {
+      const isApproved = gc.status === 'Approved' && gc.code;
+      const isRedeemed = gc.status === 'Redeemed';
+      return `
+        <div class="gc-scratch-card">
+          <div class="gc-scratch-head">
+            <strong>${formatRp(gc.amount)}</strong>
+            <span class="status-tag ${statusTagClass(gc.status)}">${escapeHtml(gc.status)}</span>
+          </div>
+          ${
+            isApproved
+              ? `
+            <div class="gc-scratch-box">
+              <span class="gc-code-secret">${escapeHtml(gc.code)}</span>
+              <canvas class="gc-scratch-canvas" data-gcid="${escapeHtml(gc.id)}"></canvas>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:8px;">
+              <button type="button" class="btn btn-ghost btn-xs btn-gc-reveal-fast" data-gcid="${escapeHtml(gc.id)}">Gosok Cepat</button>
+              <button type="button" class="btn btn-secondary btn-xs btn-gc-copy" data-code="${escapeHtml(gc.code)}">Salin Kode</button>
+            </div>`
+              : isRedeemed
+                ? `<div style="font-size:0.8rem;color:var(--text-muted);">Kode: <code>${escapeHtml(gc.code || '-')}</code> (Sudah diklaim oleh @${escapeHtml(gc.redeemedByUsername || '-')})</div>`
+                : `<div style="font-size:0.8rem;color:var(--text-muted);">Menunggu konfirmasi Admin (${escapeHtml(gc.paymentMethod)}). Kode akan muncul otomatis setelah disetujui.</div>`
+          }
+        </div>
+      `;
+    })
+    .join('');
+
+  wrap.querySelectorAll('.gc-scratch-canvas').forEach(initScratchCanvas);
+  wrap.querySelectorAll('.btn-gc-reveal-fast').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cv = wrap.querySelector(`.gc-scratch-canvas[data-gcid="${btn.dataset.gcid}"]`);
+      if (cv) cv.classList.add('is-revealed');
+    });
+  });
+  wrap.querySelectorAll('.btn-gc-copy').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.code || '');
+        showToast('Kode Gift Card disalin!');
+      } catch {
+        showToast('Gagal menyalin kode', 'err');
+      }
+    });
+  });
 }
 
 async function handleBuyerLogin(e) {
@@ -1310,8 +2156,13 @@ async function handleBuyerLogin(e) {
 
   const res = await apiFetch('/api/buyer/login', {
     method: 'POST',
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({
+      username,
+      password,
+      turnstileToken: state.turnstileTokens?.login || '',
+    }),
   });
+  resetTurnstileWidget('login');
   if (res.data?.ok) {
     saveBuyerSession(res.data.token, rememberMe);
     showToast(`Selamat datang, ${res.data.buyer.name}!`);
@@ -1349,8 +2200,10 @@ async function handleBuyerRegister(e) {
       username: $('#buyer-reg-username').value.trim(),
       whatsapp: $('#buyer-reg-wa').value.trim(),
       password: $('#buyer-reg-password').value.trim(),
+      turnstileToken: state.turnstileTokens?.register || '',
     }),
   });
+  resetTurnstileWidget('register');
   if (res.data?.ok) {
     saveBuyerSession(res.data.token, true);
     showToast('Akun Buyer berhasil dibuat!');
@@ -1471,6 +2324,7 @@ async function renderAdminManualOrders() {
           <span class="status-tag ${statusTagClass(t.status)}">${escapeHtml(t.flow_status)}</span>
           ${t.needs_extra_review ? '<br><small style="color:#fbbf24;">Review Ekstra</small>' : ''}
           ${t.hasProof ? `<br><button type="button" class="btn btn-ghost btn-xs btn-view-proof" data-ref="${escapeHtml(t.ref_id)}" style="margin-top:4px;">Lihat Bukti</button>` : '<br><small>Belum upload</small>'}
+          ${t.hasLoginVault ? `<br><button type="button" class="btn btn-primary btn-xs btn-view-vault" data-ref="${escapeHtml(t.ref_id)}" style="margin-top:4px;">🔐 Akun Login</button>` : ''}
         </td>
         <td>
           ${
@@ -1489,6 +2343,10 @@ async function renderAdminManualOrders() {
         )
         .join('')
     : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Tidak ada order transfer manual yang menunggu verifikasi.</td></tr>`;
+
+  tbody.querySelectorAll('.btn-view-vault').forEach((btn) => {
+    btn.addEventListener('click', () => openLoginVaultModal(btn.dataset.ref));
+  });
 
   $$('.btn-view-proof').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1602,6 +2460,8 @@ async function loadAdminBuyers() {
   if (!res.data?.ok) return;
   const deposits = res.data.deposits || [];
   const buyers = res.data.buyers || [];
+  const membershipRequests = res.data.membershipRequests || [];
+  const giftCards = res.data.giftCards || [];
 
   const depTbody = $('#admin-deposits-tbody');
   depTbody.innerHTML = deposits.length
@@ -1656,6 +2516,17 @@ async function loadAdminBuyers() {
         <td>${escapeHtml(b.name)}</td>
         <td><code>@${escapeHtml(b.username)}</code></td>
         <td>${escapeHtml(b.whatsapp || '-')}</td>
+        <td>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <select class="adm-buyer-tier" data-id="${escapeHtml(b.id)}" style="font-size:0.78rem;padding:4px 6px;">
+              <option value="regular" ${(b.membershipTier || 'regular') === 'regular' ? 'selected' : ''}>Regular (0%)</option>
+              <option value="tom" ${b.membershipTier === 'tom' ? 'selected' : ''}>Tier Tom (1%)</option>
+              <option value="tomtom" ${b.membershipTier === 'tomtom' ? 'selected' : ''}>Tier TomTom (2%)</option>
+              <option value="tomtomtom" ${b.membershipTier === 'tomtomtom' ? 'selected' : ''}>Tier TomTomTom (3%)</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-xs btn-save-tier" data-id="${escapeHtml(b.id)}">Simpan</button>
+          </div>
+        </td>
         <td><strong>${formatRp(b.balance)}</strong></td>
         <td>${new Date(b.createdAt).toLocaleDateString('id-ID')}</td>
         <td>
@@ -1664,7 +2535,111 @@ async function loadAdminBuyers() {
       </tr>`
         )
         .join('')
-    : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Belum ada akun buyer terdaftar.</td></tr>`;
+    : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada akun buyer terdaftar.</td></tr>`;
+
+  $$('.btn-save-tier').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sel = buyTbody.querySelector(`.adm-buyer-tier[data-id="${btn.dataset.id}"]`);
+      const r = await apiFetch(`/api/admin/buyers/${encodeURIComponent(btn.dataset.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ membershipTier: sel?.value || 'regular' }),
+      });
+      if (r.data?.ok) {
+        showToast('Tier member diperbarui!');
+        loadAdminBuyers();
+      } else {
+        showToast(r.data?.error || 'Gagal update tier', 'err');
+      }
+    });
+  });
+
+  const mbrReqTbody = $('#admin-mbr-requests-tbody');
+  if (mbrReqTbody) {
+    mbrReqTbody.innerHTML = membershipRequests.length
+      ? membershipRequests
+          .map(
+            (mr) => `
+        <tr>
+          <td><code>${escapeHtml(mr.id)}</code></td>
+          <td>${escapeHtml(mr.buyerName)} (<code>@${escapeHtml(mr.buyerUsername)}</code>)</td>
+          <td><strong>${escapeHtml(mr.targetTier.toUpperCase())}</strong></td>
+          <td>${formatRp(mr.amount)}</td>
+          <td>${escapeHtml(mr.paymentMethod)}</td>
+          <td><span class="status-tag ${statusTagClass(mr.status)}">${escapeHtml(mr.status)}</span></td>
+          <td>
+            ${
+              mr.status === 'Pending'
+                ? `<div class="btn-group">
+                    <button type="button" class="btn btn-primary btn-xs btn-mbr-act" data-id="${escapeHtml(mr.id)}" data-act="approve">Approve</button>
+                    <button type="button" class="btn btn-ghost btn-xs btn-mbr-act" data-id="${escapeHtml(mr.id)}" data-act="reject">Tolak</button>
+                   </div>`
+                : '-'
+            }
+          </td>
+        </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada permintaan upgrade membership.</td></tr>`;
+
+    mbrReqTbody.querySelectorAll('.btn-mbr-act').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const r = await apiFetch(`/api/admin/membership-requests/${encodeURIComponent(btn.dataset.id)}/action`, {
+          method: 'POST',
+          body: JSON.stringify({ action: btn.dataset.act }),
+        });
+        if (r.data?.ok) {
+          showToast(r.data.message);
+          loadAdminBuyers();
+        } else {
+          showToast(r.data?.error || 'Gagal memproses request', 'err');
+        }
+      });
+    });
+  }
+
+  const gcTbody = $('#admin-giftcards-tbody');
+  if (gcTbody) {
+    gcTbody.innerHTML = giftCards.length
+      ? giftCards
+          .map(
+            (gc) => `
+        <tr>
+          <td><code>${escapeHtml(gc.id)}</code></td>
+          <td><code>@${escapeHtml(gc.buyerUsername || '-')}</code></td>
+          <td><strong>${formatRp(gc.amount)}</strong></td>
+          <td>${escapeHtml(gc.paymentMethod)}</td>
+          <td><code>${escapeHtml(gc.code || '-')}</code></td>
+          <td><span class="status-tag ${statusTagClass(gc.status)}">${escapeHtml(gc.status)}</span></td>
+          <td>
+            ${
+              gc.status === 'Pending'
+                ? `<div class="btn-group">
+                    <button type="button" class="btn btn-primary btn-xs btn-gc-act" data-id="${escapeHtml(gc.id)}" data-act="approve">Approve</button>
+                    <button type="button" class="btn btn-ghost btn-xs btn-gc-act" data-id="${escapeHtml(gc.id)}" data-act="reject">Tolak</button>
+                   </div>`
+                : '-'
+            }
+          </td>
+        </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada Gift Card.</td></tr>`;
+
+    gcTbody.querySelectorAll('.btn-gc-act').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const r = await apiFetch(`/api/admin/gift-cards/${encodeURIComponent(btn.dataset.id)}/action`, {
+          method: 'POST',
+          body: JSON.stringify({ action: btn.dataset.act }),
+        });
+        if (r.data?.ok) {
+          showToast(r.data.message);
+          loadAdminBuyers();
+        } else {
+          showToast(r.data?.error || 'Gagal memproses Gift Card', 'err');
+        }
+      });
+    });
+  }
 
   $$('.btn-add-bal').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -1817,16 +2792,57 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('#order-user-id').addEventListener('input', updateCheckoutSummary);
   $('#order-zone-id').addEventListener('input', updateCheckoutSummary);
+  if ($('#order-login-password')) {
+    $('#order-login-password').addEventListener('input', updateCheckoutSummary);
+  }
   $('#order-zone-select').addEventListener('change', updateCheckoutSummary);
+
+  const addCustomGameForm = $('#add-custom-game-form');
+  if (addCustomGameForm) {
+    addCustomGameForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/admin/games', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: $('#cg-name').value.trim(),
+          inputMode: $('#cg-mode').value,
+          publisher: $('#cg-publisher').value.trim() || 'Non-Digiflazz',
+          idLabel: $('#cg-id-label').value.trim(),
+          helperText: $('#cg-helper').value.trim(),
+          thumbnail: $('#cg-thumb').value.trim(),
+        }),
+      });
+      if (res.data?.ok) {
+        showToast('Kategori game Non-Digiflazz ditambahkan!');
+        addCustomGameForm.reset();
+        await loadConfigAndStore();
+        await loadAdminProducts();
+      } else {
+        showToast(res.data?.error || 'Gagal menambah kategori game', 'err');
+      }
+    });
+  }
   $('#order-product-search').addEventListener('input', renderOrderProducts);
 
-  $$('.pay-card[data-pay]').forEach((card) =>
-    card.addEventListener('click', () => {
-      $$('.pay-card[data-pay]').forEach((c) => c.classList.remove('active'));
-      card.classList.add('active');
-      state.selectedPayment = card.dataset.pay;
-    })
-  );
+  const btnInvBack = $('#btn-inv-back');
+  if (btnInvBack) {
+    btnInvBack.addEventListener('click', () => navigateRoute('/'));
+  }
+
+  const btnOpenPay = $('#btn-open-pay-modal');
+  if (btnOpenPay) btnOpenPay.addEventListener('click', openPaymentModal);
+  const btnClosePay = $('#btn-close-pay-modal');
+  if (btnClosePay) {
+    btnClosePay.addEventListener('click', () => {
+      $('#payment-modal').hidden = true;
+    });
+  }
+  const payModal = $('#payment-modal');
+  if (payModal) {
+    payModal.addEventListener('click', (e) => {
+      if (e.target === payModal) payModal.hidden = true;
+    });
+  }
 
   // Buyer Panel listeners
   $('#buyer-login-form').addEventListener('submit', handleBuyerLogin);
@@ -1840,6 +2856,197 @@ document.addEventListener('DOMContentLoaded', () => {
     })
   );
   $('#btn-refresh-buyers').addEventListener('click', loadAdminBuyers);
+
+  // Buyer sidebar & jump tabs
+  $$('.bp-nav-btn[data-bptab], .bp-jump-btn[data-bptab]').forEach((btn) =>
+    btn.addEventListener('click', () => switchBuyerTab(btn.dataset.bptab))
+  );
+
+  // Buyer profile & password forms
+  const bpProfileForm = $('#bp-profile-form');
+  if (bpProfileForm) {
+    bpProfileForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/buyer/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: $('#bp-edit-name').value.trim(),
+          email: $('#bp-edit-email').value.trim(),
+          whatsapp: $('#bp-edit-wa').value.trim(),
+        }),
+      });
+      if (res.data?.ok) {
+        showToast('Profil berhasil diperbarui!');
+        loadBuyerProfile();
+      } else {
+        showToast(res.data?.error || 'Gagal update profil', 'err');
+      }
+    });
+  }
+
+  const bpPassForm = $('#bp-password-form');
+  if (bpPassForm) {
+    bpPassForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const oldPassword = $('#bp-old-pass').value;
+      const newPassword = $('#bp-new-pass').value;
+      const confirmPass = $('#bp-confirm-pass').value;
+      if (newPassword !== confirmPass) {
+        showToast('Konfirmasi password baru tidak cocok.', 'err');
+        return;
+      }
+      const res = await apiFetch('/api/buyer/password', {
+        method: 'POST',
+        body: JSON.stringify({ oldPassword, newPassword }),
+      });
+      if (res.data?.ok) {
+        showToast('Password berhasil diubah!');
+        bpPassForm.reset();
+      } else {
+        showToast(res.data?.error || 'Gagal mengubah password', 'err');
+      }
+    });
+  }
+
+  // Buyer Membership upgrade form
+  const bpMbrForm = $('#bp-membership-form');
+  if (bpMbrForm) {
+    bpMbrForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!state.selectedUpgradeTier) return;
+      const res = await apiFetch('/api/buyer/membership/upgrade', {
+        method: 'POST',
+        body: JSON.stringify({
+          targetTier: state.selectedUpgradeTier,
+          paymentMethod: $('#bp-mbr-pay-method').value,
+        }),
+      });
+      if (res.data?.ok) {
+        showToast(res.data.message);
+        await loadBuyerProfile();
+        await loadConfigAndStore();
+      } else {
+        showToast(res.data?.error || 'Gagal mengajukan upgrade', 'err');
+      }
+    });
+  }
+
+  // Gift Card presets, buy, captcha & redeem
+  $$('.gc-preset-card[data-gcamt]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if ($('#gc-buy-amount')) $('#gc-buy-amount').value = btn.dataset.gcamt;
+    })
+  );
+  const btnGcRefreshCap = $('#btn-gc-refresh-captcha');
+  if (btnGcRefreshCap) btnGcRefreshCap.addEventListener('click', loadGiftCardCaptcha);
+
+  // Also add Turnstile helper if not yet defined
+  if (typeof window.initTurnstileWidgets !== 'function') {
+    window.initTurnstileWidgets = initTurnstileWidgets;
+  }
+
+  const gcBuyForm = $('#gc-buy-form');
+  if (gcBuyForm) {
+    gcBuyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/buyer/gift-cards', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: Number($('#gc-buy-amount').value || 0),
+          paymentMethod: $('#gc-buy-method').value,
+        }),
+      });
+      if (res.data?.ok) {
+        showToast(res.data.message);
+        loadBuyerProfile();
+      } else {
+        showToast(res.data?.error || 'Gagal membeli Gift Card', 'err');
+      }
+    });
+  }
+
+  const gcRedeemForm = $('#gc-redeem-form');
+  if (gcRedeemForm) {
+    gcRedeemForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/buyer/gift-cards/redeem', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: $('#gc-redeem-code').value.trim(),
+          captchaToken: state.gcCaptchaToken || '',
+          captchaAnswer: $('#gc-captcha-answer').value.trim(),
+          turnstileToken: state.turnstileTokens?.redeem || '',
+        }),
+      });
+      resetTurnstileWidget('redeem');
+      if (res.data?.ok) {
+        showToast(res.data.message);
+        gcRedeemForm.reset();
+        loadGiftCardCaptcha();
+        loadBuyerProfile();
+      } else {
+        showToast(res.data?.error || 'Gagal klaim Gift Card', 'err');
+        loadGiftCardCaptcha();
+      }
+    });
+  }
+
+  // Admin Membership Config & Instant Gift Card
+  const admMbrCfgForm = $('#admin-membership-cfg-form');
+  if (admMbrCfgForm) {
+    admMbrCfgForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          membershipConfig: {
+            tom: {
+              id: 'tom',
+              name: 'Tier Tom',
+              discountPercent: Number($('#adm-mbr-tom-disc').value || 1),
+              price: Number($('#adm-mbr-tom-price').value || 50000),
+            },
+            tomtom: {
+              id: 'tomtom',
+              name: 'Tier TomTom',
+              discountPercent: Number($('#adm-mbr-tomtom-disc').value || 2),
+              price: Number($('#adm-mbr-tomtom-price').value || 100000),
+            },
+            tomtomtom: {
+              id: 'tomtomtom',
+              name: 'Tier TomTomTom',
+              discountPercent: Number($('#adm-mbr-tomtomtom-disc').value || 3),
+              price: Number($('#adm-mbr-tomtomtom-price').value || 300000),
+            },
+          },
+        }),
+      });
+      if (res.data?.ok) {
+        showToast('Pengaturan Membership disimpan!');
+        loadConfigAndStore();
+      } else {
+        showToast(res.data?.error || 'Gagal menyimpan membership', 'err');
+      }
+    });
+  }
+
+  const admCreateGcForm = $('#admin-create-gc-form');
+  if (admCreateGcForm) {
+    admCreateGcForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const res = await apiFetch('/api/admin/gift-cards/create', {
+        method: 'POST',
+        body: JSON.stringify({ amount: Number($('#adm-gc-amount').value || 0) }),
+      });
+      if (res.data?.ok) {
+        showToast(`Kode Gift Card dibuat: ${res.data.giftCard.code}`);
+        admCreateGcForm.reset();
+        loadAdminBuyers();
+      } else {
+        showToast(res.data?.error || 'Gagal membuat Gift Card', 'err');
+      }
+    });
+  }
 
   $('#check-id-form').addEventListener('submit', handleCheckGameId);
   $('#btn-submit-order').addEventListener('click', handleSubmitOrder);

@@ -30,6 +30,7 @@ const {
   updateBuyer,
   adjustBuyerBalance,
   deductBuyerBalanceIfEnough,
+  refundBuyerOrderIfEligible,
   listDeposits,
   createDeposit,
   approveDeposit,
@@ -56,6 +57,19 @@ const {
   listAuditLogs,
   createAuditLog,
   getDailyReport,
+  listMembershipRequests,
+  createMembershipRequest,
+  approveMembershipRequest,
+  rejectMembershipRequest,
+  listGiftCards,
+  createGiftCard,
+  approveGiftCard,
+  rejectGiftCard,
+  createCustomGame,
+  deleteCustomGame,
+  encryptLoginVault,
+  decryptLoginVault,
+  maskEmailForDisplay,
 } = require('./storage');
 const {
   GAMES_CATALOG,
@@ -138,13 +152,31 @@ if (!IS_SERVERLESS) {
   app.use(express.static(path.join(__dirname, '..', 'public')));
 }
 
-function calculateSellingPrice(basePrice, cfg) {
+function getBuyerMembershipDiscount(buyer, cfg) {
+  const tier = String(buyer?.membershipTier || 'regular').toLowerCase();
+  if (!tier || tier === 'regular') return 0;
+  const tierCfg = cfg?.membershipConfig?.[tier];
+  if (tierCfg && tierCfg.discountPercent !== undefined) {
+    return Math.max(0, Number(tierCfg.discountPercent) || 0);
+  }
+  if (tier === 'tom') return 1;
+  if (tier === 'tomtom') return 2;
+  if (tier === 'tomtomtom') return 3;
+  return 0;
+}
+
+function calculateSellingPrice(basePrice, cfg, discountPercent = 0) {
   const price = Number(basePrice) || 0;
   const val = Number(cfg.profitMarginValue) || 0;
+  const disc = Math.max(0, Number(discountPercent) || 0);
   if (cfg.profitMarginType === 'fixed') {
-    return Math.max(0, Math.round(price + val));
+    const baseSell = Math.max(0, Math.round(price + val));
+    if (disc <= 0) return baseSell;
+    const discounted = Math.round(baseSell * (1 - disc / 100));
+    return price > 0 ? Math.max(price + 1, discounted) : Math.max(0, discounted);
   }
-  return Math.max(0, Math.round(price + (price * val) / 100));
+  const effectiveMargin = Math.max(0, val - disc);
+  return Math.max(0, Math.round(price + (price * effectiveMargin) / 100));
 }
 
 function autoDetectCheckSkuForGame(game, prepaidList) {
@@ -287,14 +319,47 @@ function sanitizeBuyer(b) {
     id: b.id,
     name: b.name,
     username: b.username,
+    email: b.email || '',
     whatsapp: b.whatsapp || '',
     balance: Number(b.balance || 0),
+    membershipTier: b.membershipTier || 'regular',
     createdAt: b.createdAt,
   };
 }
 
+async function verifyTurnstileToken(token, remoteIp) {
+  const secret = String(process.env.TURNSTILE_SECRET_KEY || '').trim();
+  if (!secret) return true;
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) return false;
+  try {
+    const body = new URLSearchParams();
+    body.set('secret', secret);
+    body.set('response', cleanToken);
+    if (remoteIp) body.set('remoteip', String(remoteIp));
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+    });
+    const json = await res.json();
+    return Boolean(json?.success);
+  } catch {
+    return false;
+  }
+}
+
 app.post('/api/buyer/register', async (req, res) => {
-  const { name, username, whatsapp, password } = req.body || {};
+  const { name, username, whatsapp, password, turnstileToken } = req.body || {};
+  if (process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY) {
+    const tsOk = await verifyTurnstileToken(turnstileToken, req.ip);
+    if (!tsOk) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Verifikasi "Saya bukan robot" gagal atau belum dicentang.',
+      });
+    }
+  }
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanName = String(name || '').trim();
   const cleanPass = String(password || '').trim();
@@ -339,7 +404,16 @@ app.post('/api/buyer/register', async (req, res) => {
 });
 
 app.post('/api/buyer/login', async (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password, turnstileToken } = req.body || {};
+  if (process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY) {
+    const tsOk = await verifyTurnstileToken(turnstileToken, req.ip);
+    if (!tsOk) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Verifikasi "Saya bukan robot" gagal atau belum dicentang.',
+      });
+    }
+  }
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanPass = String(password || '').trim();
 
@@ -465,20 +539,481 @@ app.post('/api/buyer/google-login', async (req, res) => {
   }
 });
 
+function sanitizeTxForBuyer(tx) {
+  if (!tx) return null;
+  const orderSt = String(tx.order_status || '').toUpperCase();
+  const flowSt = String(tx.flow_status || '').toUpperCase();
+  const rawSt = String(tx.status || '').toLowerCase();
+
+  let buyerStatus = 'Pending';
+  if (orderSt === 'SUCCESS' || flowSt === 'SUCCESS' || rawSt === 'sukses') {
+    buyerStatus = 'Sukses';
+  } else if (
+    orderSt === 'FAILED' ||
+    flowSt === 'FAILED' ||
+    flowSt === 'REFUNDED' ||
+    rawSt.includes('gagal') ||
+    rawSt.includes('ditolak') ||
+    rawSt.includes('kadaluarsa')
+  ) {
+    buyerStatus = 'Gagal';
+  }
+
+  return {
+    id: tx.id,
+    ref_id: tx.ref_id || tx.provider_ref_id,
+    provider_ref_id: tx.provider_ref_id || tx.ref_id,
+    invoice_number: tx.invoice_number,
+    gameId: tx.gameId,
+    gameName: tx.gameName,
+    buyer_sku_code: tx.buyer_sku_code,
+    product_name: tx.product_name,
+    customer_no: tx.customer_no || tx.target_account,
+    verifiedNickname: tx.verifiedNickname || null,
+    sell_price: Number(tx.sell_price ?? tx.amount ?? 0),
+    unique_code: Number(tx.unique_code || 0),
+    total_transfer: Number(tx.total_transfer || tx.amount || 0),
+    payment_method: tx.payment_method,
+    payment_status: tx.payment_status || 'PENDING',
+    bank_channel: tx.bank_channel,
+    flow_status: tx.flow_status,
+    expires_at: tx.expires_at || null,
+    buyerContact: tx.buyerContact || '',
+    hasProof: Boolean(tx.proof_data || tx.proof_mime),
+    status: buyerStatus,
+    sn: buyerStatus === 'Sukses' ? tx.sn || '' : '',
+    message: '',
+    rc: null,
+    createdAt: tx.createdAt || tx.created_at,
+  };
+}
+
+async function syncPendingPaidTransactions(txs, cfg) {
+  const username = String(cfg?.username || '').trim();
+  const apiKey = String(cfg?.apiKey || '').trim();
+  if (!username || !apiKey || !Array.isArray(txs) || txs.length === 0) return false;
+
+  const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+  const pendingPaid = txs
+    .filter((t) => {
+      const flow = String(t.flow_status || '').toUpperCase();
+      const ord = String(t.order_status || '').toUpperCase();
+      const createdMs = new Date(t.createdAt || t.created_at || 0).getTime();
+      return (
+        flow === 'PROCESSING' &&
+        ord === 'PROCESSING' &&
+        t.buyer_sku_code &&
+        t.customer_no &&
+        createdMs >= cutoffMs
+      );
+    })
+    .slice(0, 5);
+
+  if (pendingPaid.length === 0) return false;
+
+  let changed = false;
+  await Promise.all(
+    pendingPaid.map(async (tx) => {
+      try {
+        const txKey = tx.testing && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
+        const upstream = await createTransaction({
+          username,
+          apiKey: txKey,
+          buyer_sku_code: tx.buyer_sku_code,
+          customer_no: tx.customer_no,
+          ref_id: tx.ref_id || tx.provider_ref_id,
+          testing: Boolean(tx.testing),
+        });
+        const data = upstream.json?.data || {};
+        if (!data.status) return;
+        const nextStatus = data.status;
+        const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
+        const nextFlowStatus =
+          mappedOrderStatus === 'SUCCESS'
+            ? 'SUCCESS'
+            : mappedOrderStatus === 'FAILED'
+              ? 'FAILED'
+              : tx.flow_status;
+
+        if (
+          mappedOrderStatus !== tx.order_status ||
+          (data.sn && data.sn !== tx.sn) ||
+          nextStatus !== tx.status
+        ) {
+          await updateTransactionRecord(tx.provider_ref_id, {
+            flow_status: nextFlowStatus,
+            status: nextStatus,
+            order_status: mappedOrderStatus,
+            rc: data.rc || tx.rc,
+            message: data.message || tx.message,
+            sn: data.sn || tx.sn,
+            buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+            completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
+            raw: upstream.json,
+          });
+          if (mappedOrderStatus === 'FAILED') {
+            await refundBuyerOrderIfEligible(
+              tx.provider_ref_id,
+              data.message || nextStatus
+            );
+          }
+          changed = true;
+        }
+      } catch {
+        // Abaikan error per-item agar tidak memblokir halaman riwayat
+      }
+    })
+  );
+  return changed;
+}
+
 app.get('/api/buyer/me', async (req, res) => {
-  const buyer = await getBuyerFromReq(req);
+  let buyer = await getBuyerFromReq(req);
   if (!buyer) {
     return res.status(401).json({ ok: false, error: 'Sesi buyer tidak valid.' });
   }
-  const [deposits, transactions] = await Promise.all([
+  const [cfg, deposits, initialTxs, membershipRequests, giftCards] = await Promise.all([
+    getConfig(),
     listDeposits({ buyerId: buyer.id }),
     listTransactions({ buyerId: buyer.id }),
+    listMembershipRequests({ buyerId: buyer.id }),
+    listGiftCards({ buyerId: buyer.id }),
   ]);
+  let transactions = initialTxs;
+  const didSync = await syncPendingPaidTransactions(initialTxs, cfg);
+  if (didSync) {
+    const [freshBuyer, freshTxs] = await Promise.all([
+      getBuyerFromReq(req),
+      listTransactions({ buyerId: buyer.id }),
+    ]);
+    if (freshBuyer) buyer = freshBuyer;
+    transactions = freshTxs;
+  }
   return res.json({
     ok: true,
     buyer: sanitizeBuyer(buyer),
     deposits,
-    transactions,
+    transactions: transactions.map(sanitizeTxForBuyer),
+    membershipRequests,
+    giftCards: giftCards.map((gc) => ({
+      ...gc,
+      code: gc.status === 'Approved' || gc.status === 'Redeemed' ? gc.code : null,
+    })),
+  });
+});
+
+// --- Pengaturan Profil & Password Buyer ---
+app.patch('/api/buyer/profile', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+  const patch = {};
+  if (typeof req.body?.name === 'string' && req.body.name.trim()) {
+    patch.name = req.body.name.trim();
+  }
+  if (typeof req.body?.whatsapp === 'string') {
+    patch.whatsapp = req.body.whatsapp.trim();
+  }
+  if (typeof req.body?.email === 'string') {
+    patch.email = req.body.email.trim() || null;
+  }
+  try {
+    const updated = await updateBuyer(buyer.id, patch);
+    return res.json({ ok: true, buyer: sanitizeBuyer(updated) });
+  } catch (err) {
+    return res.status(400).json({
+      ok: false,
+      error: err.code === 'P2002' ? 'Email sudah digunakan akun lain.' : `Gagal update profil: ${err.message}`,
+    });
+  }
+});
+
+app.post('/api/buyer/password', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+  const { oldPassword, newPassword } = req.body || {};
+  const cleanNew = String(newPassword || '').trim();
+  if (cleanNew.length < 6) {
+    return res.status(400).json({ ok: false, error: 'Password baru minimal 6 karakter.' });
+  }
+  if (buyer.passwordHash && buyer.passwordHash !== 'GOOGLE_OAUTH_USER') {
+    const match = await bcrypt.compare(String(oldPassword || ''), buyer.passwordHash);
+    if (!match) {
+      return res.status(400).json({ ok: false, error: 'Password lama salah.' });
+    }
+  }
+  const hash = await bcrypt.hash(cleanNew, 10);
+  await updateBuyer(buyer.id, { passwordHash: hash });
+  return res.json({ ok: true, message: 'Password berhasil diperbarui.' });
+});
+
+// --- Membership Upgrade (Buyer) ---
+app.post('/api/buyer/membership/upgrade', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+  const targetTier = String(req.body?.targetTier || '').trim().toLowerCase();
+  const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim().toUpperCase();
+  const cfg = await getConfig();
+  const tierInfo = cfg.membershipConfig?.[targetTier];
+  if (!tierInfo || !['tom', 'tomtom', 'tomtomtom'].includes(targetTier)) {
+    return res.status(400).json({ ok: false, error: 'Tier membership tidak valid.' });
+  }
+
+  const amount = Math.max(0, Math.round(Number(tierInfo.price || 0)));
+  const reqId = `MBR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+  if (paymentMethod === 'SALDO_BUYER') {
+    if (Number(buyer.balance || 0) < amount) {
+      return res.status(400).json({ ok: false, error: 'Saldo Tomsky tidak cukup untuk upgrade membership.' });
+    }
+    const ok = await deductBuyerBalanceIfEnough(buyer.id, amount);
+    if (!ok) {
+      return res.status(400).json({ ok: false, error: 'Saldo Tomsky tidak cukup.' });
+    }
+    const updatedBuyer = await updateBuyer(buyer.id, { membershipTier: targetTier });
+    const reqRow = await createMembershipRequest({
+      id: reqId,
+      buyerId: buyer.id,
+      buyerUsername: buyer.username,
+      buyerName: buyer.name,
+      targetTier,
+      amount,
+      paymentMethod: 'SALDO_BUYER',
+      status: 'Approved',
+      note: 'Aktif instan via Saldo Tomsky',
+    });
+    await createAuditLog({
+      actorRole: 'BUYER',
+      actorName: buyer.username,
+      action: 'MEMBERSHIP_UPGRADED_WALLET',
+      targetType: 'BUYER',
+      targetId: buyer.id,
+      newValue: { targetTier, amount },
+    });
+    return res.json({
+      ok: true,
+      activated: true,
+      message: `Selamat! Membership Anda aktif di ${tierInfo.name}.`,
+      buyer: sanitizeBuyer(updatedBuyer),
+      request: reqRow,
+    });
+  }
+
+  const paymentAccount =
+    PAYMENT_ACCOUNTS.find((a) => a.code === paymentMethod) || PAYMENT_ACCOUNTS[0];
+  const reqRow = await createMembershipRequest({
+    id: reqId,
+    buyerId: buyer.id,
+    buyerUsername: buyer.username,
+    buyerName: buyer.name,
+    targetTier,
+    amount,
+    paymentMethod: paymentAccount.code,
+    status: 'Pending',
+  });
+  await sendTelegramAlert(
+    `👑 <b>PERMINTAAN UPGRADE MEMBERSHIP</b>\nID: <code>${reqId}</code>\nBuyer: @${buyer.username} (${buyer.name})\nTier: <b>${tierInfo.name}</b>\nHarga: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}`
+  );
+  return res.json({
+    ok: true,
+    activated: false,
+    message: 'Permintaan upgrade dibuat. Silakan transfer sesuai instruksi dan tunggu konfirmasi Admin.',
+    request: reqRow,
+    paymentAccount,
+  });
+});
+
+// --- Server-Signed Math SVG Captcha + Gift Card Endpoints ---
+const usedCaptchaNonces = new Map();
+const giftCardRedeemFailMap = new Map();
+
+function pruneCaptchaMaps() {
+  const now = Date.now();
+  for (const [k, exp] of usedCaptchaNonces.entries()) {
+    if (exp < now) usedCaptchaNonces.delete(k);
+  }
+}
+
+app.get('/api/captcha', async (_req, res) => {
+  pruneCaptchaMaps();
+  const cfg = await getConfig();
+  const a = crypto.randomInt(2, 19);
+  const b = crypto.randomInt(1, 15);
+  const answer = String(a + b);
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const exp = Date.now() + 5 * 60 * 1000;
+  const secret = getAdminTokenSecret(cfg);
+  const payload = Buffer.from(JSON.stringify({ nonce, exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', secret)
+    .update(`${payload}.${answer}`)
+    .digest('base64url');
+  const captchaToken = `${payload}.${sig}`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="150" height="44" viewBox="0 0 150 44">
+    <rect width="150" height="44" rx="8" fill="#0f172a"/>
+    <line x1="8" y1="12" x2="142" y2="34" stroke="#334155" stroke-width="1.5"/>
+    <line x1="12" y1="36" x2="138" y2="10" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="75" y="29" text-anchor="middle" font-family="monospace" font-size="20" font-weight="bold" fill="#2dd4bf" letter-spacing="2">${a} + ${b} = ?</text>
+  </svg>`;
+  const svgDataUri = `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`;
+
+  res.json({ ok: true, captchaToken, svgDataUri });
+});
+
+function verifyCaptcha(captchaToken, captchaAnswer, cfg) {
+  pruneCaptchaMaps();
+  const parts = String(captchaToken || '').split('.');
+  if (parts.length !== 2) return false;
+  const [payloadB64, sig] = parts;
+  let parsed;
+  try {
+    parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return false;
+  }
+  if (!parsed?.nonce || !parsed?.exp || Date.now() > parsed.exp) return false;
+  if (usedCaptchaNonces.has(parsed.nonce)) return false;
+
+  const cleanAns = String(captchaAnswer || '').trim();
+  if (!cleanAns) return false;
+
+  const secret = getAdminTokenSecret(cfg);
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${payloadB64}.${cleanAns}`)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return false;
+  }
+  usedCaptchaNonces.set(parsed.nonce, parsed.exp);
+  return true;
+}
+
+app.post('/api/buyer/gift-cards', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+  const amount = Math.round(Number(req.body?.amount || 0));
+  const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim().toUpperCase();
+  if (!amount || amount < 5000 || amount > 10000000) {
+    return res.status(400).json({ ok: false, error: 'Nominal Gift Card minimal Rp 5.000 dan maksimal Rp 10.000.000.' });
+  }
+
+  const gcId = `GC-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+
+  if (paymentMethod === 'SALDO_BUYER') {
+    if (Number(buyer.balance || 0) < amount) {
+      return res.status(400).json({ ok: false, error: 'Saldo Tomsky tidak cukup.' });
+    }
+    const ok = await deductBuyerBalanceIfEnough(buyer.id, amount);
+    if (!ok) {
+      return res.status(400).json({ ok: false, error: 'Saldo Tomsky tidak cukup.' });
+    }
+    const gc = await createGiftCard({
+      id: gcId,
+      buyerId: buyer.id,
+      buyerUsername: buyer.username,
+      amount,
+      paymentMethod: 'SALDO_BUYER',
+      status: 'Approved',
+    });
+    return res.json({
+      ok: true,
+      approved: true,
+      message: 'Gift Card berhasil dibeli! Gosok kartu Anda untuk melihat kode.',
+      giftCard: gc,
+    });
+  }
+
+  const paymentAccount =
+    PAYMENT_ACCOUNTS.find((a) => a.code === paymentMethod) || PAYMENT_ACCOUNTS[0];
+  const gc = await createGiftCard({
+    id: gcId,
+    buyerId: buyer.id,
+    buyerUsername: buyer.username,
+    amount,
+    paymentMethod: paymentAccount.code,
+    status: 'Pending',
+  });
+  await sendTelegramAlert(
+    `🎁 <b>PERMINTAAN GIFT CARD BARU</b>\nID: <code>${gcId}</code>\nBuyer: @${buyer.username}\nNominal: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\n\nSilakan Approve di Admin untuk generate kode otomatis.`
+  );
+  return res.json({
+    ok: true,
+    approved: false,
+    message: 'Pesanan Gift Card dibuat. Kode akan muncul otomatis setelah disetujui Admin.',
+    giftCard: { ...gc, code: null },
+    paymentAccount,
+  });
+});
+
+app.post('/api/buyer/gift-cards/redeem', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) {
+    return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+
+  const failInfo = giftCardRedeemFailMap.get(buyer.id);
+  if (failInfo && failInfo.lockedUntil > Date.now()) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Terlalu banyak percobaan redeem gagal. Coba lagi beberapa menit lagi.',
+    });
+  }
+
+  const cfg = await getConfig();
+  const { code, captchaToken, captchaAnswer, turnstileToken } = req.body || {};
+  if (process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY) {
+    const tsOk = await verifyTurnstileToken(turnstileToken, req.ip);
+    if (!tsOk) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Verifikasi "Saya bukan robot" gagal atau belum dicentang.',
+      });
+    }
+  } else if (!verifyCaptcha(captchaToken, captchaAnswer, cfg)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Verifikasi Captcha salah atau kadaluarsa. Silakan muat ulang captcha.',
+    });
+  }
+
+  const result = await redeemGiftCardAtomic({
+    code,
+    buyerId: buyer.id,
+    buyerUsername: buyer.username,
+  });
+
+  if (result.error) {
+    const count = (failInfo?.count || 0) + 1;
+    giftCardRedeemFailMap.set(buyer.id, {
+      count,
+      lockedUntil: count >= 5 ? Date.now() + 5 * 60 * 1000 : 0,
+    });
+    const msgMap = {
+      INVALID_CODE: 'Kode Gift Card wajib diisi.',
+      NOT_FOUND: 'Kode Gift Card tidak ditemukan.',
+      ALREADY_REDEEMED: 'Kode Gift Card sudah pernah digunakan.',
+      NOT_APPROVED: 'Gift Card belum aktif / belum disetujui Admin.',
+    };
+    return res.status(400).json({ ok: false, error: msgMap[result.error] || 'Gagal redeem Gift Card.' });
+  }
+
+  giftCardRedeemFailMap.delete(buyer.id);
+  return res.json({
+    ok: true,
+    message: `Berhasil klaim Gift Card senilai Rp ${Number(result.amount).toLocaleString('id-ID')}!`,
+    amount: result.amount,
+    buyer: sanitizeBuyer(result.buyer),
   });
 });
 
@@ -531,12 +1066,77 @@ app.post('/api/buyer/deposit', async (req, res) => {
 
 // --- Admin: Kelola Buyer & Approve Deposit ---
 app.get('/api/admin/buyers', requireAdminToken, async (_req, res) => {
-  const [rawBuyers, deposits] = await Promise.all([
+  const [rawBuyers, deposits, membershipRequests, giftCards] = await Promise.all([
     listBuyers(),
     listDeposits(),
+    listMembershipRequests(),
+    listGiftCards(),
   ]);
   const buyers = rawBuyers.map(sanitizeBuyer);
-  res.json({ ok: true, buyers, deposits });
+  res.json({ ok: true, buyers, deposits, membershipRequests, giftCards });
+});
+
+app.patch('/api/admin/buyers/:id', requireAdminToken, async (req, res) => {
+  const { membershipTier, name, whatsapp } = req.body || {};
+  const patch = {};
+  if (typeof name === 'string' && name.trim()) patch.name = name.trim();
+  if (typeof whatsapp === 'string') patch.whatsapp = whatsapp.trim();
+  if (['regular', 'tom', 'tomtom', 'tomtomtom'].includes(String(membershipTier || '').toLowerCase())) {
+    patch.membershipTier = String(membershipTier).toLowerCase();
+  }
+  const updated = await updateBuyer(req.params.id, patch);
+  if (!updated) {
+    return res.status(404).json({ ok: false, error: 'Member tidak ditemukan.' });
+  }
+  await createAuditLog({
+    actorRole: 'ADMIN',
+    actorName: req.admin.username,
+    action: 'MEMBER_UPDATED',
+    targetType: 'BUYER',
+    targetId: updated.id,
+    newValue: patch,
+  });
+  return res.json({ ok: true, buyer: sanitizeBuyer(updated) });
+});
+
+app.post('/api/admin/membership-requests/:id/action', requireAdminToken, async (req, res) => {
+  const { action } = req.body || {};
+  if (action === 'approve') {
+    const out = await approveMembershipRequest(req.params.id, req.admin.username);
+    if (!out) return res.status(400).json({ ok: false, error: 'Permintaan tidak ditemukan atau sudah diproses.' });
+    return res.json({ ok: true, message: 'Upgrade membership disetujui!', ...out });
+  }
+  const rej = await rejectMembershipRequest(req.params.id);
+  if (!rej) return res.status(400).json({ ok: false, error: 'Permintaan tidak ditemukan atau sudah diproses.' });
+  return res.json({ ok: true, message: 'Permintaan upgrade ditolak.', request: rej });
+});
+
+app.post('/api/admin/gift-cards/:id/action', requireAdminToken, async (req, res) => {
+  const { action } = req.body || {};
+  if (action === 'approve') {
+    const gc = await approveGiftCard(req.params.id, req.admin.username);
+    if (!gc) return res.status(400).json({ ok: false, error: 'Gift Card tidak ditemukan atau sudah diproses.' });
+    return res.json({ ok: true, message: `Gift Card disetujui! Kode: ${gc.code}`, giftCard: gc });
+  }
+  const rej = await rejectGiftCard(req.params.id);
+  if (!rej) return res.status(400).json({ ok: false, error: 'Gift Card tidak ditemukan atau sudah diproses.' });
+  return res.json({ ok: true, message: 'Gift Card ditolak.', giftCard: rej });
+});
+
+app.post('/api/admin/gift-cards/create', requireAdminToken, async (req, res) => {
+  const amount = Math.round(Number(req.body?.amount || 0));
+  if (!amount || amount < 1000) {
+    return res.status(400).json({ ok: false, error: 'Nominal minimal Rp 1.000.' });
+  }
+  const gc = await createGiftCard({
+    id: `GC-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    buyerId: req.body?.buyerId || null,
+    buyerUsername: req.body?.buyerUsername || 'ADMIN',
+    amount,
+    paymentMethod: 'ADMIN',
+    status: 'Approved',
+  });
+  return res.json({ ok: true, giftCard: gc });
 });
 
 app.post('/api/admin/deposit/action', requireAdminToken, async (req, res) => {
@@ -706,6 +1306,8 @@ app.get('/api/config', async (req, res) => {
         googleClientId: cfg.googleClientId || '',
         profitMarginType: cfg.profitMarginType || 'percent',
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
+        membershipConfig: cfg.membershipConfig || {},
+        turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
       },
     });
   }
@@ -731,7 +1333,9 @@ app.get('/api/config', async (req, res) => {
       profitMarginValue: Number(cfg.profitMarginValue ?? 15),
       gameCheckSkus: cfg.gameCheckSkus || {},
       disabledGames: cfg.disabledGames || [],
+      membershipConfig: cfg.membershipConfig || {},
       googleClientId: cfg.googleClientId || '',
+      turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
     },
   });
 });
@@ -774,6 +1378,12 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   }
   if (Array.isArray(body.disabledGames)) {
     patch.disabledGames = body.disabledGames;
+  }
+  if (body.membershipConfig && typeof body.membershipConfig === 'object') {
+    patch.membershipConfig = {
+      ...(existing.membershipConfig || {}),
+      ...body.membershipConfig,
+    };
   }
   if (typeof body.googleClientId === 'string') {
     patch.googleClientId = body.googleClientId.trim();
@@ -1181,18 +1791,56 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
 });
 
 // --- Storefront Games + Synced Products ---
-app.get('/api/store/games', async (_req, res) => {
-  const [cfg, cached, dbGames, dbProducts] = await Promise.all([
+function getAllGamesMerged(dbGames = []) {
+  const catalogIds = new Set(GAMES_CATALOG.map((g) => g.id));
+  const customGames = (dbGames || [])
+    .filter((dg) => !catalogIds.has(dg.id) && dg.input_fields?.isCustomGame)
+    .map((dg) => {
+      const f = dg.input_fields || {};
+      return {
+        id: dg.id,
+        name: dg.name,
+        shortName: f.shortName || dg.name,
+        publisher: f.publisher || 'Non-Digiflazz',
+        category: f.category || 'Lainnya',
+        badge: f.badge || (f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
+        accent: '#8b5cf6',
+        icon: (f.shortName || dg.name || 'GM').slice(0, 3).toUpperCase(),
+        thumbnail: dg.thumbnail || '',
+        brandKeywords: [],
+        isCustomGame: true,
+        isManualGame: true,
+        inputMode: f.inputMode || 'via_login',
+        needsServer: Boolean(f.needsServer),
+        needsPassword: Boolean(f.needsPassword),
+        serverType: f.needsServer ? 'input' : 'none',
+        idLabel: f.idLabel || 'Email / Akun Login',
+        serverLabel: f.serverLabel || '',
+        idPlaceholder: f.inputMode === 'via_login' ? 'contoh@gmail.com' : 'Masukkan User ID',
+        serverPlaceholder: f.needsServer ? 'Masukkan Server / Zone ID' : '',
+        helperText: f.helperText || '',
+        customerNoFormat: f.needsServer ? 'concat' : 'id_only',
+        defaultCheckSku: '',
+      };
+    });
+  return [...GAMES_CATALOG, ...customGames];
+}
+
+app.get('/api/store/games', async (req, res) => {
+  const [cfg, cached, dbGames, dbProducts, buyer] = await Promise.all([
     getConfig(),
     getPricelistCache('prepaid'),
     listGames(),
     listAllProducts(),
+    getBuyerFromReq(req),
   ]);
+  const discountPct = getBuyerMembershipDiscount(buyer, cfg);
   const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
   const dbThumbMap = new Map((dbGames || []).map((g) => [g.id, g.thumbnail || '']));
   const dbProductBySku = new Map((dbProducts || []).map((p) => [p.sku_code, p]));
+  const allGames = getAllGamesMerged(dbGames);
 
-  const games = GAMES_CATALOG.map((game) => {
+  const games = allGames.map((game) => {
     const customCheck = cfg.gameCheckSkus?.[game.id] || {};
     const autoDetectedSku = autoDetectCheckSkuForGame(game, prepaidList);
     const checkSku =
@@ -1208,9 +1856,13 @@ app.get('/api/store/games', async (_req, res) => {
         seenSkus.add(p.buyer_sku_code);
         const override = dbProductBySku.get(p.buyer_sku_code);
         const basePrice = Number(p.price) || 0;
-        const sellPrice = override?.is_custom_price
+        let sellPrice = override?.is_custom_price
           ? Number(override.sell_price)
-          : calculateSellingPrice(basePrice, cfg);
+          : calculateSellingPrice(basePrice, cfg, discountPct);
+        if (override?.is_custom_price && discountPct > 0) {
+          const disc = Math.round(sellPrice * (1 - discountPct / 100));
+          sellPrice = basePrice > 0 ? Math.max(basePrice + 1, disc) : Math.max(0, disc);
+        }
         const isActive =
           override !== undefined
             ? Boolean(override.is_active) && Boolean(p.buyer_product_status) && Boolean(p.seller_product_status)
@@ -1603,13 +2255,36 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
-    const game = GAMES_CATALOG.find((g) => g.id === gameId);
+    const allGames = getAllGamesMerged(await listGames());
+    const game = allGames.find((g) => g.id === gameId);
+    const isViaLogin = Boolean(game?.needsPassword || game?.inputMode === 'via_login');
+    const loginEmail = String(userId || '').trim();
+    const loginPassword = String(req.body?.loginPassword || '');
+
+    if (isViaLogin && (!loginEmail || !loginPassword)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Email dan Password akun game wajib diisi untuk order Via Login.',
+      });
+    }
+
     const savedGameCfg = game ? cfg.gameCheckSkus?.[game.id] || {} : {};
     const fmt =
       savedGameCfg.format || (game ? game.customerNoFormat : 'id_only');
-    const customerNo = customerNoOverride
-      ? String(customerNoOverride).trim()
-      : formatCustomerNo(fmt, userId, zoneId);
+    const customerNo = isViaLogin
+      ? maskEmailForDisplay(loginEmail)
+      : customerNoOverride
+        ? String(customerNoOverride).trim()
+        : formatCustomerNo(fmt, userId, zoneId);
+
+    const encryptedRaw = isViaLogin
+      ? {
+          loginVault: encryptLoginVault({
+            email: loginEmail,
+            password: loginPassword,
+          }),
+        }
+      : undefined;
 
     if (!customerNo) {
       return res.status(400).json({
@@ -1628,16 +2303,21 @@ app.post('/api/transaction', async (req, res) => {
       (p) => p.buyer_sku_code === skuClean
     );
 
+    const discountPct = getBuyerMembershipDiscount(buyer, cfg);
     const basePrice = dbProduct
       ? Number(dbProduct.base_price)
       : cachedProduct
         ? Number(cachedProduct.price) || 0
         : 0;
-    const sellPrice = dbProduct?.is_custom_price
+    let sellPrice = dbProduct?.is_custom_price
       ? Number(dbProduct.sell_price)
       : basePrice > 0
-        ? calculateSellingPrice(basePrice, cfg)
+        ? calculateSellingPrice(basePrice, cfg, discountPct)
         : 0;
+    if (dbProduct?.is_custom_price && discountPct > 0) {
+      const disc = Math.round(sellPrice * (1 - discountPct / 100));
+      sellPrice = basePrice > 0 ? Math.max(basePrice + 1, disc) : Math.max(0, disc);
+    }
 
     if (!sellPrice || sellPrice <= 0) {
       return res.status(404).json({
@@ -1697,18 +2377,38 @@ app.post('/api/transaction', async (req, res) => {
         base_price: basePrice,
         status: 'Dibayar (Memproses)',
         testing: useTesting,
+        ...(encryptedRaw ? { raw: encryptedRaw } : {}),
       });
 
-      const dispatched = await dispatchOrderToDigiflazzIdempotent(refId, cfg, buyer.username);
+      let dispatched;
+      try {
+        dispatched = await dispatchOrderToDigiflazzIdempotent(refId, cfg, buyer.username);
+      } catch (dispatchErr) {
+        const failedTx = await updateTransactionRecord(refId, {
+          flow_status: 'FAILED',
+          order_status: 'FAILED',
+          status: 'Gagal',
+          message: `Server error: ${dispatchErr.message}`,
+        });
+        await refundBuyerOrderIfEligible(refId, dispatchErr.message);
+        return res.json({
+          ok: false,
+          manualPayment: false,
+          transaction: sanitizeTxForBuyer(failedTx),
+        });
+      }
+
       if (!dispatched.ok) {
-        await adjustBuyerBalance(buyer.id, sellPrice);
+        await refundBuyerOrderIfEligible(
+          refId,
+          dispatched.transaction?.message || dispatched.reason || 'Transaksi gagal'
+        );
       }
 
       return res.json({
         ok: Boolean(dispatched.ok),
         manualPayment: false,
-        transaction: dispatched.transaction,
-        raw: dispatched.raw || null,
+        transaction: sanitizeTxForBuyer(dispatched.transaction),
       });
     }
 
@@ -1758,13 +2458,18 @@ app.post('/api/transaction', async (req, res) => {
       base_price: basePrice,
       status: 'Menunggu Pembayaran',
       testing: useTesting,
+      ...(encryptedRaw ? { raw: encryptedRaw } : {}),
     });
+
+    await sendTelegramAlert(
+      `🛒 <b>ORDER BARU (${bankAccount.label})</b>\nInvoice: <code>${refId}</code>\nBuyer: @${buyer.username}\nProduk: ${dbProduct?.name || cachedProduct?.product_name || skuClean}\nTujuan: <code>${customerNo}</code>${isViaLogin ? ' (Via Login — cek akun terenkripsi di Admin)' : ''}\nTotal Transfer: <b>Rp ${totalTransfer.toLocaleString('id-ID')}</b>`
+    );
 
     return res.status(201).json({
       ok: true,
       manualPayment: true,
       paymentAccount: bankAccount,
-      transaction: txRecord,
+      transaction: sanitizeTxForBuyer(txRecord),
     });
   } catch (err) {
     return res.status(500).json({
@@ -1839,10 +2544,44 @@ app.post('/api/orders/:refId/upload-proof', proofUpload.single('proof'), async (
     return res.json({
       ok: true,
       message: 'Bukti transfer diterima. Menunggu verifikasi mutasi oleh Admin.',
-      transaction: result.order,
+      transaction: sanitizeTxForBuyer(result.order),
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: `Gagal upload bukti: ${err.message}` });
+  }
+});
+
+app.get('/api/orders/:refId/invoice', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Silakan login terlebih dahulu untuk melihat invoice.' });
+    }
+
+    let tx = await findTransactionByRefId(req.params.refId);
+    if (!tx || (!isAdmin && tx.user_id !== buyer.id)) {
+      return res.status(404).json({ ok: false, error: 'Invoice tidak ditemukan.' });
+    }
+
+    if (String(tx.flow_status || '').toUpperCase() === 'PROCESSING') {
+      const synced = await syncPendingPaidTransactions([tx], cfg);
+      if (synced) {
+        tx = await findTransactionByRefId(req.params.refId);
+      }
+    }
+
+    const code = String(tx.bank_channel || tx.payment_method || 'QRIS').trim().toUpperCase();
+    const paymentAccount = PAYMENT_ACCOUNTS.find((a) => a.code === code) || null;
+
+    return res.json({
+      ok: true,
+      transaction: sanitizeTxForBuyer(tx),
+      paymentAccount,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal memuat invoice: ${err.message}` });
   }
 });
 
@@ -1978,19 +2717,39 @@ app.post('/api/transaction/status', async (req, res) => {
 
     const data = upstream.json?.data || {};
     const nextStatus = data.status || tx.status;
-    const updatedTx = await updateTransactionRecord(tx.provider_ref_id, {
+    const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
+    const nextFlowStatus =
+      mappedOrderStatus === 'SUCCESS'
+        ? 'SUCCESS'
+        : mappedOrderStatus === 'FAILED'
+          ? 'FAILED'
+          : tx.flow_status;
+
+    let updatedTx = await updateTransactionRecord(tx.provider_ref_id, {
+      flow_status: nextFlowStatus,
       status: nextStatus,
-      order_status: mapDigiflazzStatusToOrderStatus(nextStatus),
+      order_status: mappedOrderStatus,
       rc: data.rc || tx.rc,
       message: data.message || tx.message,
       sn: data.sn || tx.sn,
       buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+      completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
       raw: upstream.json,
     });
 
+    if (mappedOrderStatus === 'FAILED' && tx.flow_status !== 'SUCCESS') {
+      const refundRes = await refundBuyerOrderIfEligible(
+        tx.provider_ref_id,
+        data.message || nextStatus
+      );
+      if (refundRes.refunded) {
+        updatedTx = await findTransactionByRefId(tx.provider_ref_id);
+      }
+    }
+
     return res.json({
       ok: true,
-      transaction: updatedTx,
+      transaction: isAdmin ? updatedTx : sanitizeTxForBuyer(updatedTx),
     });
   } catch (err) {
     return res.status(500).json({
@@ -2000,11 +2759,108 @@ app.post('/api/transaction/status', async (req, res) => {
   }
 });
 
+// --- Admin: Tambah / Hapus Kategori Game Non-Digiflazz & Kelola Kredensial Via Login ---
+app.post('/api/admin/games', requireAdminToken, async (req, res) => {
+  try {
+    const { name, shortName, publisher, category, inputMode, helperText, idLabel, serverLabel, thumbnail } =
+      req.body || {};
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ ok: false, error: 'Nama game wajib diisi.' });
+    }
+    const slug = String(name)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const game = await createCustomGame({
+      id: `${slug}-${crypto.randomBytes(2).toString('hex')}`,
+      name,
+      shortName,
+      publisher,
+      category,
+      inputMode,
+      helperText,
+      idLabel,
+      serverLabel,
+      thumbnail,
+    });
+    return res.status(201).json({ ok: true, game });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: `Gagal menambah game: ${err.message}` });
+  }
+});
+
+app.delete('/api/admin/games/:id', requireAdminToken, async (req, res) => {
+  const out = await deleteCustomGame(req.params.id);
+  if (out.error === 'NOT_FOUND') {
+    return res.status(404).json({ ok: false, error: 'Game tidak ditemukan.' });
+  }
+  if (out.error === 'BUILTIN_GAME') {
+    return res.status(400).json({ ok: false, error: 'Game bawaan tidak dapat dihapus (nonaktifkan via toggle).' });
+  }
+  return res.json({ ok: true });
+});
+
+app.get('/api/admin/orders/:refId/credentials', requireAdminToken, async (req, res) => {
+  const tx = await findTransactionByRefId(req.params.refId);
+  if (!tx) return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+  const vault = tx.raw?.loginVault;
+  if (!vault) {
+    return res.status(404).json({ ok: false, error: 'Data login tidak tersedia atau sudah dihapus.' });
+  }
+  try {
+    const creds = decryptLoginVault(vault);
+    await createAuditLog({
+      actorRole: 'ADMIN',
+      actorName: req.admin.username,
+      action: 'VIEW_LOGIN_CREDENTIALS',
+      targetType: 'ORDER',
+      targetId: tx.provider_ref_id,
+      ipAddress: req.ip,
+    });
+    return res.json({ ok: true, email: creds.email, password: creds.password });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal mendekripsi data login: ${err.message}` });
+  }
+});
+
+app.delete('/api/admin/orders/:refId/credentials', requireAdminToken, async (req, res) => {
+  const tx = await findTransactionByRefId(req.params.refId);
+  if (!tx) return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+  const nextRaw = tx.raw && typeof tx.raw === 'object' ? { ...tx.raw } : {};
+  delete nextRaw.loginVault;
+  await updateTransactionRecord(tx.provider_ref_id, { raw: nextRaw });
+  await createAuditLog({
+    actorRole: 'ADMIN',
+    actorName: req.admin.username,
+    action: 'WIPE_LOGIN_CREDENTIALS',
+    targetType: 'ORDER',
+    targetId: tx.provider_ref_id,
+    ipAddress: req.ip,
+  });
+  return res.json({ ok: true, message: 'Data login berhasil dihapus permanen.' });
+});
+
 // --- Daftar Semua Transaksi (Admin Only!) ---
 app.get('/api/transactions', requireAdminToken, async (req, res) => {
   const refId = req.query.ref_id ? String(req.query.ref_id).trim() : '';
-  const list = await listTransactions({ refId: refId || undefined });
-  return res.json({ ok: true, data: list });
+  const [cfg, initialList] = await Promise.all([
+    getConfig(),
+    listTransactions({ refId: refId || undefined }),
+  ]);
+  let list = initialList;
+  if (!refId) {
+    const didSync = await syncPendingPaidTransactions(initialList, cfg);
+    if (didSync) {
+      list = await listTransactions({});
+    }
+  }
+  const safeList = list.map((t) => ({
+    ...t,
+    hasLoginVault: Boolean(t.raw?.loginVault),
+    raw: undefined,
+  }));
+  return res.json({ ok: true, data: safeList });
 });
 
 // --- Webhook Receiver (Digiflazz POST /webhook/digiflazz) ---
@@ -2090,6 +2946,12 @@ async function handleIncomingWebhook(req, res) {
         buyer_last_saldo: d.buyer_last_saldo ?? existingTx.buyer_last_saldo,
         completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : existingTx.completed_at,
       });
+      if (mappedOrderStatus === 'FAILED') {
+        await refundBuyerOrderIfEligible(
+          existingTx.provider_ref_id,
+          d.message || nextStatus
+        );
+      }
     }
   }
 

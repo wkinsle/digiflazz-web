@@ -11,6 +11,7 @@
   <link rel="icon" type="image/png" href="/images/logo.png" />
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -197,6 +198,11 @@
                     <input type="text" id="order-zone-id" placeholder="Server ID" />
                     <select id="order-zone-select" hidden></select>
                   </div>
+                  <div class="field" id="order-password-field" hidden>
+                    <label for="order-login-password">Password Akun Game</label>
+                    <input type="password" id="order-login-password" placeholder="Masukkan password akun" autocomplete="off" />
+                    <small style="color:#34d399;font-size:0.72rem;">🔒 Terenkripsi AES-256 — hanya bisa dibuka Admin.</small>
+                  </div>
                 </div>
 
                 <div class="check-id-actions">
@@ -232,17 +238,19 @@
                 </div>
               </div>
 
-              <div class="payment-methods" id="payment-methods">
-                <button type="button" class="pay-card active" data-pay="QRIS">QRIS (Semua E-Wallet)</button>
-                <button type="button" class="pay-card" data-pay="BCA">Transfer BCA</button>
-                <button type="button" class="pay-card" data-pay="BRI">Transfer BRI</button>
-                <button type="button" class="pay-card" data-pay="MANDIRI">Transfer Mandiri</button>
-                <button type="button" class="pay-card" data-pay="BNI">Transfer BNI</button>
-                <button type="button" class="pay-card" data-pay="OVO">OVO</button>
-                <button type="button" class="pay-card" data-pay="DANA">DANA</button>
-                <button type="button" class="pay-card" data-pay="GOPAY">GoPay</button>
-                <button type="button" class="pay-card" data-pay="SALDO_BUYER" id="pay-saldo-buyer">Saldo Tomsky</button>
-              </div>
+              <button type="button" id="btn-open-pay-modal" class="pay-dropdown-trigger">
+                <div class="pay-trigger-left">
+                  <span id="pay-trigger-badge" class="pay-mini-badge">QRIS</span>
+                  <div class="pay-trigger-text">
+                    <strong id="pay-trigger-name">QRIS (Support All Payment)</strong>
+                    <small id="pay-trigger-sub">Pilih Metode Pembayaran</small>
+                  </div>
+                </div>
+                <div class="pay-trigger-right">
+                  <span id="pay-trigger-price" class="pay-trigger-price"></span>
+                  <span class="pay-chevron">▾</span>
+                </div>
+              </button>
 
               <div class="field" style="margin-top: 12px;">
                 <label for="order-contact">No. WhatsApp / Email <span class="opt">Opsional</span></label>
@@ -312,6 +320,7 @@
               <input type="checkbox" id="buyer-remember-me" checked />
               <span>Tetap login (Simpan sesi selama 30 hari)</span>
             </label>
+            <div id="turnstile-login" class="turnstile-box"></div>
             <button type="submit" class="btn btn-primary btn-block">Masuk</button>
           </form>
           <div id="google-signin-login-wrap" style="margin-top: 14px;" hidden>
@@ -343,6 +352,7 @@
               <label for="buyer-reg-password">Password</label>
               <input type="password" id="buyer-reg-password" placeholder="Minimal 6 karakter" minlength="6" required />
             </div>
+            <div id="turnstile-register" class="turnstile-box"></div>
             <button type="submit" class="btn btn-primary btn-block">Daftar Sekarang</button>
           </form>
           <div id="google-signin-register-wrap" style="margin-top: 14px;" hidden>
@@ -355,109 +365,320 @@
         </div>
       </div>
 
-      <!-- Buyer Logged-in Dashboard -->
-      <div id="buyer-dashboard-content" hidden>
-        <div class="stats-grid">
-          <div class="stat-card">
-            <span class="stat-label">Akun Buyer</span>
-            <strong class="stat-value" id="bp-name">-</strong>
-            <span class="stat-sub" id="bp-username">@-</span>
+      <!-- Buyer Logged-in Dashboard (Sidebar + Multi-Tab Account) -->
+      <div id="buyer-dashboard-content" class="bp-shell" hidden>
+        <aside class="bp-sidebar">
+          <button type="button" class="bp-nav-btn active" data-bptab="overview">👤 Akun Saya</button>
+          <button type="button" class="bp-nav-btn" data-bptab="settings">⚙️ Pengaturan Akun</button>
+          <button type="button" class="bp-nav-btn" data-bptab="deposit">💳 Isi Saldo</button>
+          <button type="button" class="bp-nav-btn" data-bptab="balance">📜 Riwayat Saldo</button>
+          <button type="button" class="bp-nav-btn" data-bptab="membership">👑 Membership</button>
+          <button type="button" class="bp-nav-btn" data-bptab="transactions">🧾 Riwayat Transaksi</button>
+          <button type="button" class="bp-nav-btn" data-bptab="giftcard">🎁 Gift Card</button>
+          <button type="button" id="btn-bp-logout" class="bp-nav-btn bp-nav-logout">🚪 Keluar</button>
+        </aside>
+
+        <div class="bp-main">
+          <!-- Tab 1: Akun Saya -->
+          <div id="bptab-overview" class="bp-tab-panel active">
+            <div class="bp-profile-banner">
+              <div class="bp-avatar-circle" id="bp-avatar-initial">T</div>
+              <div style="flex:1;min-width:0;">
+                <strong id="bp-name" style="font-size:1.1rem;display:block;">-</strong>
+                <span id="bp-username" style="font-size:0.82rem;color:var(--text-muted);">@-</span>
+              </div>
+              <span class="bp-tier-badge" id="bp-tier-badge">Regular</span>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <div class="bp-contact-strip">
+                <span id="bp-phone-text">📱 -</span>
+                <span id="bp-email-text">✉️ -</span>
+              </div>
+              <div class="bp-wallet-box">
+                <div>
+                  <span style="font-size:0.78rem;color:var(--text-muted);">Saldo Tomsky</span>
+                  <strong id="bp-balance" style="display:block;font-size:1.5rem;color:#38bdf8;">Rp 0</strong>
+                </div>
+                <button type="button" id="btn-bp-refresh" class="btn btn-ghost btn-xs">Refresh</button>
+              </div>
+              <div class="bp-quick-grid">
+                <button type="button" class="btn btn-primary btn-sm bp-jump-btn" data-bptab="balance">Riwayat Saldo</button>
+                <button type="button" class="btn btn-primary btn-sm bp-jump-btn" data-bptab="deposit">+ Isi Saldo</button>
+                <button type="button" class="btn btn-secondary btn-sm bp-jump-btn" data-bptab="membership">👑 Membership</button>
+                <button type="button" class="btn btn-secondary btn-sm bp-jump-btn" data-bptab="giftcard">🎁 Gift Card</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h3>Ringkasan Transaksi (<span id="bp-total-tx">0</span>)</h3>
+                <button type="button" class="btn btn-ghost btn-xs bp-jump-btn" data-bptab="transactions">Lihat Semua &rarr;</button>
+              </div>
+              <div class="bp-tx-counters">
+                <div class="bp-counter-item"><span class="bp-c-ico">⏳</span><strong id="bp-cnt-pending">0</strong><small>Pending</small></div>
+                <div class="bp-counter-item"><span class="bp-c-ico">✅</span><strong id="bp-cnt-success">0</strong><small>Sukses</small></div>
+                <div class="bp-counter-item"><span class="bp-c-ico">❌</span><strong id="bp-cnt-failed">0</strong><small>Gagal</small></div>
+              </div>
+            </div>
           </div>
-          <div class="stat-card">
-            <span class="stat-label">Saldo Tomsky Wallet</span>
-            <strong class="stat-value" style="color: #38bdf8;" id="bp-balance">Rp 0</strong>
-            <span class="stat-sub">Dapat digunakan untuk bayar top-up instan</span>
+
+          <!-- Tab 2: Pengaturan Akun -->
+          <div id="bptab-settings" class="bp-tab-panel">
+            <div class="panel" style="margin-bottom:16px;">
+              <h3>Edit Profil</h3>
+              <form id="bp-profile-form" class="stack-form" style="margin-top:12px;">
+                <div class="field">
+                  <label for="bp-edit-name">Nama Lengkap</label>
+                  <input type="text" id="bp-edit-name" required />
+                </div>
+                <div class="field">
+                  <label for="bp-edit-email">Email</label>
+                  <input type="email" id="bp-edit-email" placeholder="email@contoh.com" />
+                </div>
+                <div class="field">
+                  <label for="bp-edit-wa">Nomor WhatsApp</label>
+                  <input type="text" id="bp-edit-wa" placeholder="081234567890" />
+                </div>
+                <button type="submit" class="btn btn-primary">Simpan Profil</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3>Ubah Password</h3>
+              <form id="bp-password-form" class="stack-form" style="margin-top:12px;">
+                <div class="field">
+                  <label for="bp-old-pass">Password Lama</label>
+                  <input type="password" id="bp-old-pass" placeholder="Password saat ini" />
+                </div>
+                <div class="field">
+                  <label for="bp-new-pass">Password Baru</label>
+                  <input type="password" id="bp-new-pass" placeholder="Minimal 6 karakter" required />
+                </div>
+                <div class="field">
+                  <label for="bp-confirm-pass">Konfirmasi Password Baru</label>
+                  <input type="password" id="bp-confirm-pass" placeholder="Ulangi password baru" required />
+                </div>
+                <button type="submit" class="btn btn-secondary">Ubah Password</button>
+              </form>
+            </div>
           </div>
-          <div class="stat-card">
-            <span class="stat-label">Total Top-Up Saya</span>
-            <strong class="stat-value" id="bp-total-tx">0</strong>
-            <div style="margin-top: 8px; display: flex; gap: 8px;">
-              <button type="button" id="btn-bp-refresh" class="btn btn-ghost btn-xs">Refresh</button>
-              <button type="button" id="btn-bp-logout" class="btn btn-ghost btn-xs">Keluar</button>
+
+          <!-- Tab 3: Isi Saldo -->
+          <div id="bptab-deposit" class="bp-tab-panel">
+            <div class="panel" style="margin-bottom:16px;">
+              <h3>Isi Saldo Saya</h3>
+              <p class="panel-subtitle">Pilih nominal preset atau masukkan nominal kustom.</p>
+              <div class="deposit-presets" id="deposit-presets" style="margin-top:12px;">
+                <button type="button" class="pay-card preset-amt" data-amt="10000">Rp 10.000</button>
+                <button type="button" class="pay-card preset-amt" data-amt="25000">Rp 25.000</button>
+                <button type="button" class="pay-card preset-amt" data-amt="50000">Rp 50.000</button>
+                <button type="button" class="pay-card preset-amt" data-amt="100000">Rp 100.000</button>
+                <button type="button" class="pay-card preset-amt" data-amt="250000">Rp 250.000</button>
+                <button type="button" class="pay-card preset-amt" data-amt="500000">Rp 500.000</button>
+              </div>
+              <form id="buyer-deposit-form" class="stack-form" style="margin-top:14px;">
+                <div class="field">
+                  <label for="bp-deposit-amount">Kustom Nominal (Rp)</label>
+                  <input type="number" id="bp-deposit-amount" min="5000" step="1000" value="50000" required />
+                </div>
+                <div class="field">
+                  <label for="bp-deposit-method">Metode Pembayaran</label>
+                  <select id="bp-deposit-method">
+                    <option value="QRIS">QRIS (Semua E-Wallet &amp; M-Banking)</option>
+                    <option value="BCA">Transfer Bank BCA</option>
+                    <option value="BRI">Transfer Bank BRI</option>
+                    <option value="MANDIRI">Transfer Bank Mandiri</option>
+                    <option value="BNI">Transfer Bank BNI</option>
+                    <option value="DANA">DANA</option>
+                    <option value="OVO">OVO</option>
+                    <option value="GOPAY">GoPay</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="bp-deposit-note">Catatan / Nama Pengirim <span class="opt">Opsional</span></label>
+                  <input type="text" id="bp-deposit-note" placeholder="Contoh: Transfer a.n Budi" />
+                </div>
+                <button type="submit" class="btn btn-primary">Lanjutkan Isi Saldo</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Tab 4: Riwayat Saldo -->
+          <div id="bptab-balance" class="bp-tab-panel">
+            <div class="panel">
+              <h3>Riwayat Isi Saldo &amp; Mutasi</h3>
+              <div class="table-wrap" style="margin-top:12px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID Deposit</th>
+                      <th>Nominal</th>
+                      <th>Metode</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bp-deposits-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 5: Membership -->
+          <div id="bptab-membership" class="bp-tab-panel">
+            <div class="panel" style="margin-bottom:16px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <div>
+                  <span style="font-size:0.8rem;color:var(--text-muted);">Membership Saat Ini</span>
+                  <h3 id="bp-mbr-current" style="margin:4px 0 0;">Regular (0% Potongan Margin)</h3>
+                </div>
+                <span class="bp-tier-badge" id="bp-mbr-badge-lg">Regular</span>
+              </div>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <h3>Pilih Paket Upgrade Membership</h3>
+              <p class="panel-subtitle">Nikmati potongan margin otomatis di setiap transaksi top-up!</p>
+              <div id="bp-membership-tiers" class="mbr-tiers-grid" style="margin-top:14px;"></div>
+
+              <form id="bp-membership-form" class="stack-form" style="margin-top:16px;">
+                <div class="field">
+                  <label for="bp-mbr-pay-method">Metode Pembayaran Upgrade</label>
+                  <select id="bp-mbr-pay-method">
+                    <option value="QRIS">QRIS (Semua E-Wallet &amp; M-Banking)</option>
+                    <option value="SALDO_BUYER">Saldo Tomsky (Aktif Langsung)</option>
+                    <option value="BCA">Transfer Bank BCA</option>
+                    <option value="BRI">Transfer Bank BRI</option>
+                    <option value="MANDIRI">Transfer Bank Mandiri</option>
+                    <option value="BNI">Transfer Bank BNI</option>
+                    <option value="DANA">DANA</option>
+                    <option value="GOPAY">GoPay</option>
+                    <option value="OVO">OVO</option>
+                  </select>
+                </div>
+                <button type="submit" id="btn-bp-mbr-submit" class="btn btn-primary" disabled>Pilih Tier Dulu</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <h3>Riwayat Permintaan Upgrade</h3>
+              <div class="table-wrap" style="margin-top:12px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Tier</th>
+                      <th>Harga</th>
+                      <th>Metode</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bp-mbr-requests-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 6: Riwayat Transaksi -->
+          <div id="bptab-transactions" class="bp-tab-panel">
+            <div class="panel">
+              <h3>Riwayat Transaksi Top-Up Saya</h3>
+              <p class="panel-subtitle">Klik Ref ID untuk membuka halaman Invoice.</p>
+              <div class="table-wrap" style="margin-top:12px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Waktu</th>
+                      <th>Ref ID</th>
+                      <th>Produk</th>
+                      <th>ID Tujuan</th>
+                      <th>Total</th>
+                      <th>Status</th>
+                      <th>SN / Token</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bp-tx-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 7: Gift Card -->
+          <div id="bptab-giftcard" class="bp-tab-panel">
+            <div class="panel" style="margin-bottom:16px;">
+              <h3>Redeem / Klaim Gift Card</h3>
+              <p class="panel-subtitle">Masukkan kode Gift Card dan selesaikan verifikasi keamanan untuk menambah Saldo Tomsky.</p>
+              <form id="gc-redeem-form" class="stack-form" style="margin-top:12px;">
+                <div class="field">
+                  <label for="gc-redeem-code">Kode Gift Card</label>
+                  <input type="text" id="gc-redeem-code" placeholder="Contoh: TOM-XXXX-XXXX-XXXX" required style="text-transform:uppercase;" />
+                </div>
+                <div id="turnstile-gc-redeem" class="turnstile-box"></div>
+                <div id="gc-captcha-fallback" class="gc-captcha-row">
+                  <img id="gc-captcha-img" src="" alt="Captcha" class="gc-captcha-img" />
+                  <button type="button" id="btn-gc-refresh-captcha" class="btn btn-ghost btn-xs">Muat Ulang</button>
+                  <input type="text" id="gc-captcha-answer" placeholder="Hasil penjumlahan" style="max-width:170px;" />
+                </div>
+                <button type="submit" class="btn btn-primary">Klaim Gift Card</button>
+              </form>
+            </div>
+
+            <div class="panel" style="margin-bottom:16px;">
+              <h3>Daftar Gift Card Saya</h3>
+              <p class="panel-subtitle">Gift Card yang sudah disetujui Admin bisa digosok pada kartu perak di bawah untuk melihat kodenya!</p>
+              <div id="bp-giftcards-list" class="gc-cards-grid" style="margin-top:12px;"></div>
+            </div>
+
+            <div class="panel">
+              <h3>Beli Gift Card Baru</h3>
+              <p class="panel-subtitle">Setelah pembayaran disetujui Admin, kode Gift Card otomatis muncul di atas.</p>
+              <div class="gc-presets-grid" style="margin-top:12px;">
+                <button type="button" class="gc-preset-card" data-gcamt="10000"><small>GIFT CARD</small><strong>Rp 10.000</strong></button>
+                <button type="button" class="gc-preset-card" data-gcamt="25000"><small>GIFT CARD</small><strong>Rp 25.000</strong></button>
+                <button type="button" class="gc-preset-card" data-gcamt="50000"><small>GIFT CARD</small><strong>Rp 50.000</strong></button>
+                <button type="button" class="gc-preset-card" data-gcamt="100000"><small>GIFT CARD</small><strong>Rp 100.000</strong></button>
+                <button type="button" class="gc-preset-card" data-gcamt="250000"><small>GIFT CARD</small><strong>Rp 250.000</strong></button>
+                <button type="button" class="gc-preset-card" data-gcamt="500000"><small>GIFT CARD</small><strong>Rp 500.000</strong></button>
+              </div>
+              <form id="gc-buy-form" class="stack-form" style="margin-top:14px;">
+                <div class="field">
+                  <label for="gc-buy-amount">Nominal Gift Card (Rp)</label>
+                  <input type="number" id="gc-buy-amount" min="5000" step="1000" value="50000" required />
+                </div>
+                <div class="field">
+                  <label for="gc-buy-method">Metode Pembayaran</label>
+                  <select id="gc-buy-method">
+                    <option value="QRIS">QRIS (Semua E-Wallet &amp; M-Banking)</option>
+                    <option value="SALDO_BUYER">Saldo Tomsky (Langsung Aktif)</option>
+                    <option value="BCA">Transfer Bank BCA</option>
+                    <option value="BRI">Transfer Bank BRI</option>
+                    <option value="MANDIRI">Transfer Bank Mandiri</option>
+                    <option value="BNI">Transfer Bank BNI</option>
+                    <option value="DANA">DANA</option>
+                    <option value="GOPAY">GoPay</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-primary">Beli Gift Card</button>
+              </form>
             </div>
           </div>
         </div>
 
-        <div class="settings-grid">
-          <!-- Isi Saldo Form -->
-          <div class="panel">
-            <h3>Isi Saldo Buyer (Deposit)</h3>
-            <p class="panel-subtitle">Ajukan pengisian saldo wallet. Saldo akan masuk setelah disetujui Admin.</p>
-
-            <div class="deposit-presets" id="deposit-presets">
-              <button type="button" class="pay-card preset-amt" data-amt="10000">Rp 10.000</button>
-              <button type="button" class="pay-card preset-amt" data-amt="25000">Rp 25.000</button>
-              <button type="button" class="pay-card preset-amt" data-amt="50000">Rp 50.000</button>
-              <button type="button" class="pay-card preset-amt" data-amt="100000">Rp 100.000</button>
-              <button type="button" class="pay-card preset-amt" data-amt="250000">Rp 250.000</button>
-              <button type="button" class="pay-card preset-amt" data-amt="500000">Rp 500.000</button>
-            </div>
-
-            <form id="buyer-deposit-form" class="stack-form" style="margin-top: 12px;">
-              <div class="field">
-                <label for="bp-deposit-amount">Nominal Isi Saldo (Rp)</label>
-                <input type="number" id="bp-deposit-amount" min="5000" step="1000" value="50000" required />
-              </div>
-              <div class="field">
-                <label for="bp-deposit-method">Metode Transfer</label>
-                <select id="bp-deposit-method">
-                  <option value="QRIS">QRIS (Semua E-Wallet &amp; M-Banking)</option>
-                  <option value="BCA">Transfer Bank BCA</option>
-                  <option value="BRI">Transfer Bank BRI</option>
-                  <option value="MANDIRI">Transfer Bank Mandiri</option>
-                  <option value="BNI">Transfer Bank BNI</option>
-                  <option value="DANA">DANA</option>
-                  <option value="OVO">OVO</option>
-                  <option value="GOPAY">GoPay</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="bp-deposit-note">Catatan / Nama Pengirim <span class="opt">Opsional</span></label>
-                <input type="text" id="bp-deposit-note" placeholder="Contoh: Transfer a.n Budi" />
-              </div>
-              <button type="submit" class="btn btn-primary">Ajukan Isi Saldo</button>
-            </form>
+        <aside class="bp-right-col">
+          <div class="inv-side-banner">
+            <h4>Gabung Komunitas</h4>
+            <p>Dapatkan info promo &amp; update harga terbaru di WhatsApp Tomsky Shop!</p>
+            <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Gabung Sekarang</a>
           </div>
-
-          <!-- Riwayat Deposit -->
-          <div class="panel">
-            <h3>Riwayat Isi Saldo Saya</h3>
-            <p class="panel-subtitle">Status permintaan deposit saldo Anda.</p>
-            <div class="table-wrap" style="margin-top: 12px;">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>ID Deposit</th>
-                    <th>Nominal</th>
-                    <th>Metode</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody id="bp-deposits-tbody"></tbody>
-              </table>
+          <div class="inv-side-banner">
+            <h4>Ikuti Sosial Media Kami!</h4>
+            <div class="inv-social-row">
+              <a href="https://www.instagram.com/mlbbid_storee" target="_blank" rel="noopener noreferrer" class="inv-social-btn">IG</a>
+              <a href="https://www.facebook.com/tomskyshop" target="_blank" rel="noopener noreferrer" class="inv-social-btn">FB</a>
+              <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="inv-social-btn">WA</a>
             </div>
           </div>
-        </div>
-
-        <div class="panel">
-          <h3>Riwayat Transaksi Top-Up Saya</h3>
-          <div class="table-wrap" style="margin-top: 12px;">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Waktu</th>
-                  <th>Ref ID</th>
-                  <th>Produk</th>
-                  <th>ID Tujuan</th>
-                  <th>Total</th>
-                  <th>Status</th>
-                  <th>SN / Pesan</th>
-                </tr>
-              </thead>
-              <tbody id="bp-tx-tbody"></tbody>
-            </table>
-          </div>
-        </div>
+        </aside>
       </div>
     </section>
 
@@ -591,6 +812,47 @@
             </form>
 
             <div class="divider"></div>
+            <hr style="border-color: var(--border); margin: 18px 0;" />
+            <h4 style="margin-bottom:10px;">Tambah Kategori Game Non-Digiflazz (Via Login / Manual)</h4>
+            <form id="add-custom-game-form" class="form-grid" style="margin-bottom: 16px;">
+              <div class="form-row-3">
+                <div class="field">
+                  <label for="cg-name">Nama Kategori Game</label>
+                  <input type="text" id="cg-name" placeholder="Contoh: Mobile Legends (Via Login)" required />
+                </div>
+                <div class="field">
+                  <label for="cg-mode">Tipe Formulir</label>
+                  <select id="cg-mode">
+                    <option value="via_login">Via Login (Email &amp; Password — Tanpa Validasi)</option>
+                    <option value="id_server">Via ID / Server (Non-Digiflazz)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="cg-publisher">Publisher / Kategori</label>
+                  <input type="text" id="cg-publisher" placeholder="Contoh: Moonton / MOBA" value="Non-Digiflazz" />
+                </div>
+              </div>
+              <div class="form-row-3">
+                <div class="field">
+                  <label for="cg-id-label">Label Input 1</label>
+                  <input type="text" id="cg-id-label" placeholder="Contoh: Email / Akun Moonton" value="Email / Akun Login" />
+                </div>
+                <div class="field">
+                  <label for="cg-helper">Info Proses / Garansi</label>
+                  <input type="text" id="cg-helper" placeholder="Contoh: Proses 20-60 Menit • Legal 100%" />
+                </div>
+                <div class="field">
+                  <label for="cg-thumb">URL Cover Game <span class="opt">Opsional</span></label>
+                  <input type="text" id="cg-thumb" placeholder="/images/games/mobile-legends.jpg" />
+                </div>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-secondary btn-sm">+ Tambah Kategori Game</button>
+              </div>
+            </form>
+            <div id="admin-custom-games-list" style="margin-bottom:16px;"></div>
+
+            <hr style="border-color: var(--border); margin: 18px 0;" />
             <h4 style="margin-bottom:10px;">Tambah Produk Lainnya (Manual / Non-Digiflazz)</h4>
             <form id="add-manual-product-form" class="form-grid" style="margin-bottom: 16px;">
               <div class="form-row-3">
@@ -802,7 +1064,7 @@
           </div>
 
           <div class="panel">
-            <h3>Daftar Akun Buyer</h3>
+            <h3>Daftar Akun Buyer &amp; Tier Membership</h3>
             <div class="table-wrap" style="margin-top: 12px;">
               <table class="data-table">
                 <thead>
@@ -810,12 +1072,96 @@
                     <th>Nama</th>
                     <th>Username</th>
                     <th>WhatsApp</th>
+                    <th>Tier Membership</th>
                     <th>Saldo Wallet</th>
                     <th>Terdaftar</th>
                     <th>Kelola Saldo</th>
                   </tr>
                 </thead>
                 <tbody id="admin-buyers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Pengaturan Tier Membership</h3>
+            <p class="panel-subtitle">Atur potongan % margin dan harga upgrade untuk Tier Tom, TomTom, dan TomTomTom.</p>
+            <form id="admin-membership-cfg-form" class="form-grid" style="margin-top:12px;">
+              <div class="field">
+                <label>Tier Tom — Potongan Margin (%)</label>
+                <input type="number" id="adm-mbr-tom-disc" min="0" max="50" step="0.5" value="1" />
+              </div>
+              <div class="field">
+                <label>Tier Tom — Harga Upgrade (Rp)</label>
+                <input type="number" id="adm-mbr-tom-price" min="0" step="1000" value="50000" />
+              </div>
+              <div class="field">
+                <label>Tier TomTom — Potongan Margin (%)</label>
+                <input type="number" id="adm-mbr-tomtom-disc" min="0" max="50" step="0.5" value="2" />
+              </div>
+              <div class="field">
+                <label>Tier TomTom — Harga Upgrade (Rp)</label>
+                <input type="number" id="adm-mbr-tomtom-price" min="0" step="1000" value="100000" />
+              </div>
+              <div class="field">
+                <label>Tier TomTomTom — Potongan Margin (%)</label>
+                <input type="number" id="adm-mbr-tomtomtom-disc" min="0" max="50" step="0.5" value="3" />
+              </div>
+              <div class="field">
+                <label>Tier TomTomTom — Harga Upgrade (Rp)</label>
+                <input type="number" id="adm-mbr-tomtomtom-price" min="0" step="1000" value="300000" />
+              </div>
+              <div style="grid-column:1/-1;">
+                <button type="submit" class="btn btn-primary btn-sm">Simpan Pengaturan Membership</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel">
+            <h3>Permintaan Upgrade Membership</h3>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Buyer</th>
+                    <th>Tier</th>
+                    <th>Nominal</th>
+                    <th>Metode</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-mbr-requests-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Kelola Gift Card</h3>
+                <p class="panel-subtitle">Approve pembayaran Gift Card untuk generate kode otomatis ke akun Buyer.</p>
+              </div>
+              <form id="admin-create-gc-form" style="display:flex;gap:8px;align-items:center;">
+                <input type="number" id="adm-gc-amount" min="1000" step="1000" placeholder="Nominal (Rp)" required style="width:140px;" />
+                <button type="submit" class="btn btn-primary btn-xs">+ Buat Kode Instan</button>
+              </form>
+            </div>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Buyer</th>
+                    <th>Nominal</th>
+                    <th>Metode</th>
+                    <th>Kode</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-giftcards-tbody"></tbody>
               </table>
             </div>
           </div>
@@ -1024,21 +1370,100 @@
         </div>
       </div>
     </section>
+
+    <!-- ===================== HALAMAN INVOICE ORDER ===================== -->
+    <section id="view-invoice" class="view-section">
+      <div class="inv-topbar">
+        <button type="button" id="btn-inv-back" class="btn btn-ghost btn-sm">&larr; Kembali ke Beranda</button>
+      </div>
+      <div id="invoice-page-content" class="invoice-layout">
+        <div class="inv-loading">Memuat invoice...</div>
+      </div>
+    </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container site-footer-inner">
-      <div>
-        <strong>Tomsky Shop</strong>
-        <p>Top-Up Game Instan, Aman &amp; Terpercaya 24/7.</p>
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand-col">
+          <div class="footer-brand-top">
+            <img src="/images/logo.png" alt="Tomsky Shop" class="footer-logo" onerror="this.style.display='none'" />
+            <div>
+              <strong class="footer-brand-name">Tomsky Shop</strong>
+              <div class="footer-tagline">Topup Online Murah, Sistem Kilat, Yang Terpercaya</div>
+            </div>
+          </div>
+          <p class="footer-desc">
+            Platform top-up game terpercaya dengan harga terbaik, proses cepat, dan layanan 24/7 untuk para gamer Indonesia.
+          </p>
+          <span class="footer-status-pill"><span class="footer-dot"></span> Layanan Aktif 24/7</span>
+        </div>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">KONTAK BANTUAN</h4>
+          <div class="footer-contact-list">
+            <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="footer-contact-card">
+              <span class="fc-icon fc-wa" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.77 14.08c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.8-4.18-4.95-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2 .89 2.15.07.14.12.31.02.5-.1.19-.15.31-.29.48-.15.17-.31.38-.44.51-.15.15-.3.31-.13.61.17.29.76 1.26 1.64 2.04 1.13 1.01 2.08 1.32 2.38 1.47.29.15.46.12.63-.07.17-.19.73-.85.92-1.14.19-.29.39-.24.66-.14.27.1 1.7.8 1.99.95.29.14.48.22.55.34.08.12.08.7-.16 1.38z"/></svg>
+              </span>
+              <div>
+                <small>WhatsApp CS</small>
+                <strong>+62 812-8429-0477</strong>
+              </div>
+            </a>
+            <a href="https://www.instagram.com/mlbbid_storee" target="_blank" rel="noopener noreferrer" class="footer-contact-card">
+              <span class="fc-icon fc-ig" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M7.8 2h8.4C19.4 2 22 4.6 22 7.8v8.4a5.8 5.8 0 0 1-5.8 5.8H7.8C4.6 22 2 19.4 2 16.2V7.8A5.8 5.8 0 0 1 7.8 2zm-.2 2A3.6 3.6 0 0 0 4 7.6v8.8C4 18.39 5.61 20 7.6 20h8.8a3.6 3.6 0 0 0 3.6-3.6V7.6C20 5.61 18.39 4 16.4 4H7.6zm9.65 1.5a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 2a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"/></svg>
+              </span>
+              <div>
+                <small>Instagram</small>
+                <strong>@mlbbid_storee</strong>
+              </div>
+            </a>
+            <a href="https://www.facebook.com/tomskyshop" target="_blank" rel="noopener noreferrer" class="footer-contact-card">
+              <span class="fc-icon fc-fb" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M22 12c0-5.52-4.48-10-10-10S2 6.48 2 12c0 4.99 3.66 9.12 8.44 9.88v-6.99H7.9v-2.89h2.54V9.8c0-2.51 1.49-3.89 3.78-3.89 1.09 0 2.24.19 2.24.19v2.47h-1.26c-1.24 0-1.63.77-1.63 1.56v1.87h2.78l-.44 2.89h-2.34v6.99C18.34 21.12 22 16.99 22 12z"/></svg>
+              </span>
+              <div>
+                <small>Facebook</small>
+                <strong>Tomsky Shop</strong>
+              </div>
+            </a>
+          </div>
+        </div>
+
+        <div class="footer-col">
+          <h4 class="footer-heading">KEUNGGULAN KAMI</h4>
+          <ul class="footer-feature-list">
+            <li><span class="ff-ico">⚡</span><div><strong>Proses Instan</strong><small>Top-up langsung masuk ke akun game kamu</small></div></li>
+            <li><span class="ff-ico">🔒</span><div><strong>100% Aman &amp; Terpercaya</strong><small>Transaksi terenkripsi dan terverifikasi</small></div></li>
+            <li><span class="ff-ico">💰</span><div><strong>Harga Terjangkau</strong><small>Harga kompetitif dengan diskon spesial</small></div></li>
+            <li><span class="ff-ico">🎮</span><div><strong>Multi Platform</strong><small>Tersedia untuk berbagai game populer</small></div></li>
+            <li><span class="ff-ico">📞</span><div><strong>CS 24 Jam / 7 Hari</strong><small>Siap membantu kapan pun kamu butuh</small></div></li>
+          </ul>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="#/">Beranda</a>
-        <a href="#/profile">Profil &amp; Riwayat</a>
-        <a href="https://wa.me/6281284290477" target="_blank" rel="noopener">Bantuan WhatsApp</a>
+
+      <div class="footer-bottom">
+        <span>&copy; 2026 Tomsky Shop. All rights reserved.</span>
+        <div class="footer-links">
+          <a href="#/">Beranda</a>
+          <a href="#/profile">Profil &amp; Riwayat</a>
+        </div>
       </div>
     </div>
   </footer>
+
+  <!-- Payment Method Modal -->
+  <div id="payment-modal" class="modal-backdrop" hidden>
+    <div class="modal-card pay-modal-card">
+      <div class="modal-header">
+        <h3>Pilih Metode Pembayaran</h3>
+        <button type="button" id="btn-close-pay-modal" class="btn btn-ghost btn-sm">&times;</button>
+      </div>
+      <div id="payment-modal-body" class="pay-modal-body"></div>
+    </div>
+  </div>
 
   <!-- Receipt Modal -->
   <div id="receipt-modal" class="modal-backdrop" hidden>

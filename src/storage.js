@@ -32,6 +32,11 @@ function getDefaultConfig() {
     profitMarginValue: 15,
     gameCheckSkus: {}, // { [gameId]: { sku: 'mlcekk', format: 'concat' } }
     disabledGames: [],
+    membershipConfig: {
+      tom: { id: 'tom', name: 'Tier Tom', discountPercent: 1, price: 50000 },
+      tomtom: { id: 'tomtom', name: 'Tier TomTom', discountPercent: 2, price: 100000 },
+      tomtomtom: { id: 'tomtomtom', name: 'Tier TomTomTom', discountPercent: 3, price: 300000 },
+    },
   };
 }
 
@@ -64,6 +69,20 @@ function mergeConfigWithEnv(saved = {}) {
     disabledGames: Array.isArray(saved.disabledGames)
       ? saved.disabledGames
       : defaults.disabledGames,
+    membershipConfig: {
+      tom: {
+        ...defaults.membershipConfig.tom,
+        ...(saved.membershipConfig?.tom || {}),
+      },
+      tomtom: {
+        ...defaults.membershipConfig.tomtom,
+        ...(saved.membershipConfig?.tomtom || {}),
+      },
+      tomtomtom: {
+        ...defaults.membershipConfig.tomtomtom,
+        ...(saved.membershipConfig?.tomtomtom || {}),
+      },
+    },
     googleClientId: process.env.GOOGLE_CLIENT_ID || saved.googleClientId || '',
   };
 }
@@ -95,6 +114,7 @@ async function saveConfig(partial) {
       profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
+      membershipConfig: merged.membershipConfig || {},
       googleClientId: String(merged.googleClientId || '').trim(),
     },
     update: {
@@ -109,6 +129,7 @@ async function saveConfig(partial) {
       profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
+      membershipConfig: merged.membershipConfig || {},
       googleClientId: String(merged.googleClientId || '').trim(),
     },
   });
@@ -176,6 +197,59 @@ async function deductBuyerBalanceIfEnough(id, amount) {
       },
     });
     return updated.count > 0;
+  });
+}
+
+async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh server') {
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.transaction.updateMany({
+      where: {
+        provider_ref_id: String(refId),
+        paidWithWallet: true,
+        payment_status: 'PAID',
+        user_id: { not: null },
+        flow_status: { not: 'REFUNDED' },
+      },
+      data: {
+        flow_status: 'REFUNDED',
+        order_status: 'FAILED',
+        status: 'Gagal',
+      },
+    });
+    if (!updated || updated.count === 0) {
+      return { refunded: false };
+    }
+    const order = await tx.transaction.findUnique({
+      where: { provider_ref_id: String(refId) },
+    });
+    if (!order || !order.user_id || Number(order.amount || 0) <= 0) {
+      return { refunded: false };
+    }
+    const buyer = await tx.buyer.update({
+      where: { id: order.user_id },
+      data: { balance: { increment: Number(order.amount) } },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'SYSTEM',
+        actorName: 'auto-refund',
+        action: 'WALLET_REFUNDED',
+        targetType: 'ORDER',
+        targetId: String(refId),
+        oldValue: { balance: buyer.balance - Number(order.amount) },
+        newValue: {
+          balance: buyer.balance,
+          refundedAmount: Number(order.amount),
+          reason: String(reason || ''),
+        },
+      },
+    });
+    return {
+      refunded: true,
+      amount: Number(order.amount),
+      buyerBalance: buyer.balance,
+      order,
+    };
   });
 }
 
@@ -315,26 +389,62 @@ async function updateGameThumbnail(gameId, thumbnail) {
   });
 }
 
-async function sendTelegramAlert(text) {
-  try {
-    const s = await getSiteSettings();
-    const token = (s.telegram_bot_token || '').trim();
-    const chatId = (s.telegram_chat_id || '').trim();
-    if (!token || !chatId) return { ok: false, skipped: true };
+function htmlAlertToWhatsApp(text) {
+  return String(text || '')
+    .replace(/<\/?b>/gi, '*')
+    .replace(/<\/?code>/gi, '`')
+    .replace(/<[^>]+>/g, '')
+    .trim();
+}
 
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+async function sendFonnteAdminAlert(text) {
+  try {
+    const token = String(process.env.FONNTE_TOKEN || '').trim();
+    const target = String(process.env.ADMIN_WA_NUMBER || '').trim();
+    if (!token || !target) return { ok: false, skipped: true };
+
+    const body = new URLSearchParams();
+    body.set('target', target);
+    body.set('message', htmlAlertToWhatsApp(text));
+
+    const res = await fetch('https://api.fonnte.com/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: String(text),
-        parse_mode: 'HTML',
-      }),
+      headers: {
+        Authorization: token,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
     });
     return { ok: res.ok, status: res.status };
   } catch (err) {
     return { ok: false, error: err.message };
   }
+}
+
+async function sendTelegramAlert(text) {
+  const waPromise = sendFonnteAdminAlert(text);
+  let tgResult = { ok: false, skipped: true };
+  try {
+    const s = await getSiteSettings();
+    const token = (s.telegram_bot_token || '').trim();
+    const chatId = (s.telegram_chat_id || '').trim();
+    if (token && chatId) {
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: String(text),
+          parse_mode: 'HTML',
+        }),
+      });
+      tgResult = { ok: res.ok, status: res.status };
+    }
+  } catch (err) {
+    tgResult = { ok: false, error: err.message };
+  }
+  const waResult = await waPromise;
+  return { ok: Boolean(tgResult.ok || waResult.ok), telegram: tgResult, whatsapp: waResult };
 }
 
 // --- Games & Products ---
@@ -951,6 +1061,278 @@ async function saveGameIdCache({
   });
 }
 
+// --- Membership Requests & Admin Member Update ---
+async function listMembershipRequests({ buyerId } = {}) {
+  return prisma.membershipRequest.findMany({
+    where: buyerId ? { buyerId } : undefined,
+    orderBy: { createdAt: 'desc' },
+  });
+}
+
+async function createMembershipRequest(data) {
+  return prisma.membershipRequest.create({ data });
+}
+
+async function approveMembershipRequest(id, adminUsername = 'admin') {
+  return prisma.$transaction(async (tx) => {
+    const reqRow = await tx.membershipRequest.findUnique({ where: { id: String(id) } });
+    if (!reqRow || reqRow.status !== 'Pending') return null;
+    const updatedReq = await tx.membershipRequest.update({
+      where: { id: reqRow.id },
+      data: { status: 'Approved' },
+    });
+    const updatedBuyer = await tx.buyer.update({
+      where: { id: reqRow.buyerId },
+      data: { membershipTier: reqRow.targetTier },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'ADMIN',
+        actorName: String(adminUsername || 'admin'),
+        action: 'MEMBERSHIP_APPROVED',
+        targetType: 'BUYER',
+        targetId: reqRow.buyerId,
+        oldValue: { requestId: reqRow.id },
+        newValue: { membershipTier: reqRow.targetTier, amount: reqRow.amount },
+      },
+    });
+    return { request: updatedReq, buyer: updatedBuyer };
+  });
+}
+
+async function rejectMembershipRequest(id) {
+  const reqRow = await prisma.membershipRequest.findUnique({ where: { id: String(id) } });
+  if (!reqRow || reqRow.status !== 'Pending') return null;
+  return prisma.membershipRequest.update({
+    where: { id: reqRow.id },
+    data: { status: 'Rejected' },
+  });
+}
+
+// --- Gift Cards ---
+function generateGiftCardCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const crypto = require('crypto');
+  const part = () => {
+    let out = '';
+    for (let i = 0; i < 4; i++) {
+      out += chars[crypto.randomInt(0, chars.length)];
+    }
+    return out;
+  };
+  return `TOM-${part()}-${part()}-${part()}`;
+}
+
+async function listGiftCards({ buyerId } = {}) {
+  return prisma.giftCard.findMany({
+    where: buyerId ? { buyerId } : undefined,
+    orderBy: { createdAt: 'desc' },
+  });
+}
+
+async function createGiftCard({ id, buyerId, buyerUsername, amount, paymentMethod, status = 'Pending' }) {
+  const code = status === 'Approved' ? generateGiftCardCode() : null;
+  return prisma.giftCard.create({
+    data: {
+      id: String(id),
+      code,
+      buyerId: buyerId || null,
+      buyerUsername: String(buyerUsername || ''),
+      amount: Math.round(Number(amount || 0)),
+      paymentMethod: String(paymentMethod || 'QRIS'),
+      status: String(status),
+    },
+  });
+}
+
+async function approveGiftCard(id, adminUsername = 'admin') {
+  return prisma.$transaction(async (tx) => {
+    const gc = await tx.giftCard.findUnique({ where: { id: String(id) } });
+    if (!gc || gc.status !== 'Pending') return null;
+    const code = gc.code || generateGiftCardCode();
+    const updated = await tx.giftCard.update({
+      where: { id: gc.id },
+      data: { status: 'Approved', code },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'ADMIN',
+        actorName: String(adminUsername || 'admin'),
+        action: 'GIFT_CARD_APPROVED',
+        targetType: 'GIFT_CARD',
+        targetId: gc.id,
+        newValue: { amount: gc.amount, buyerUsername: gc.buyerUsername },
+      },
+    });
+    return updated;
+  });
+}
+
+async function rejectGiftCard(id) {
+  const gc = await prisma.giftCard.findUnique({ where: { id: String(id) } });
+  if (!gc || gc.status !== 'Pending') return null;
+  return prisma.giftCard.update({
+    where: { id: gc.id },
+    data: { status: 'Rejected' },
+  });
+}
+
+async function redeemGiftCardAtomic({ code, buyerId, buyerUsername }) {
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanCode) return { error: 'INVALID_CODE' };
+  return prisma.$transaction(async (tx) => {
+    const found = await tx.giftCard.findUnique({ where: { code: cleanCode } });
+    if (!found) return { error: 'NOT_FOUND' };
+    if (found.status === 'Redeemed') return { error: 'ALREADY_REDEEMED' };
+    if (found.status !== 'Approved') return { error: 'NOT_APPROVED' };
+
+    const updatedCount = await tx.giftCard.updateMany({
+      where: { id: found.id, status: 'Approved' },
+      data: {
+        status: 'Redeemed',
+        redeemedById: buyerId,
+        redeemedByUsername: String(buyerUsername || ''),
+        redeemedAt: new Date(),
+      },
+    });
+    if (!updatedCount || updatedCount.count === 0) {
+      return { error: 'ALREADY_REDEEMED' };
+    }
+
+    const buyer = await tx.buyer.update({
+      where: { id: buyerId },
+      data: { balance: { increment: found.amount } },
+    });
+
+    await tx.auditLog.create({
+      data: {
+        actorRole: 'BUYER',
+        actorName: String(buyerUsername || buyerId),
+        action: 'GIFT_CARD_REDEEMED',
+        targetType: 'GIFT_CARD',
+        targetId: found.id,
+        newValue: { amount: found.amount, newBalance: buyer.balance },
+      },
+    });
+
+    return { ok: true, amount: found.amount, buyer };
+  });
+}
+
+// --- Custom Non-Digiflazz Games ---
+async function createCustomGame({
+  id,
+  name,
+  shortName,
+  publisher = 'Non-Digiflazz',
+  category = 'Lainnya',
+  inputMode = 'via_login',
+  helperText = '',
+  idLabel,
+  serverLabel = '',
+  thumbnail = '',
+}) {
+  const cleanId = String(id || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-|-$/g, '');
+  if (!cleanId) throw new Error('ID Game tidak valid');
+
+  const isViaLogin = inputMode === 'via_login';
+  const inputFields = {
+    isCustomGame: true,
+    isManualGame: true,
+    inputMode: isViaLogin ? 'via_login' : 'id_server',
+    shortName: String(shortName || name).trim(),
+    publisher: String(publisher || 'Non-Digiflazz').trim(),
+    category: String(category || 'Lainnya').trim(),
+    badge: isViaLogin ? 'Via Login' : 'Manual',
+    needsServer: !isViaLogin && Boolean(serverLabel),
+    needsPassword: isViaLogin,
+    idLabel: String(idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID')).trim(),
+    serverLabel: String(serverLabel || '').trim(),
+    helperText: String(helperText || '').trim(),
+  };
+
+  return prisma.game.create({
+    data: {
+      id: cleanId,
+      name: String(name).trim(),
+      slug: cleanId,
+      thumbnail: String(thumbnail || '').trim() || null,
+      input_fields: inputFields,
+      is_active: true,
+    },
+  });
+}
+
+async function deleteCustomGame(id) {
+  const existing = await prisma.game.findUnique({ where: { id: String(id) } });
+  if (!existing) return { error: 'NOT_FOUND' };
+  if (!existing.input_fields?.isCustomGame) return { error: 'BUILTIN_GAME' };
+  await prisma.game.delete({ where: { id: existing.id } });
+  return { ok: true };
+}
+
+// --- AES-256-GCM Encrypted Vault untuk Kredensial Order Via Login ---
+function getLoginVaultKey() {
+  const crypto = require('crypto');
+  const raw =
+    process.env.LOGIN_VAULT_SECRET ||
+    process.env.ADMIN_JWT_SECRET ||
+    process.env.ADMIN_PASSWORD ||
+    process.env.DATABASE_URL ||
+    'tomsky-vault-fallback';
+  return crypto.createHash('sha256').update(String(raw)).digest();
+}
+
+function encryptLoginVault(payloadObj) {
+  const crypto = require('crypto');
+  const key = getLoginVaultKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = JSON.stringify(payloadObj);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    v: 1,
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    data: encrypted.toString('base64'),
+  };
+}
+
+function decryptLoginVault(vault) {
+  if (!vault || !vault.iv || !vault.tag || !vault.data) return null;
+  const crypto = require('crypto');
+  const key = getLoginVaultKey();
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(vault.iv, 'base64')
+  );
+  decipher.setAuthTag(Buffer.from(vault.tag, 'base64'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(vault.data, 'base64')),
+    decipher.final(),
+  ]);
+  return JSON.parse(decrypted.toString('utf8'));
+}
+
+function maskEmailForDisplay(input) {
+  const s = String(input || '').trim();
+  if (!s) return '***';
+  const atIdx = s.indexOf('@');
+  if (atIdx > 1) {
+    const local = s.slice(0, atIdx);
+    const domain = s.slice(atIdx);
+    const prefix = local.slice(0, Math.min(2, local.length));
+    return `${prefix}***${domain}`;
+  }
+  return `${s.slice(0, 2)}***`;
+}
+
 module.exports = {
   IS_SERVERLESS,
   prisma,
@@ -965,6 +1347,7 @@ module.exports = {
   updateBuyer,
   adjustBuyerBalance,
   deductBuyerBalanceIfEnough,
+  refundBuyerOrderIfEligible,
   listDeposits,
   findDepositById,
   createDeposit,
@@ -1006,4 +1389,18 @@ module.exports = {
   listAuditLogs,
   createAuditLog,
   getDailyReport,
+  listMembershipRequests,
+  createMembershipRequest,
+  approveMembershipRequest,
+  rejectMembershipRequest,
+  listGiftCards,
+  createGiftCard,
+  approveGiftCard,
+  rejectGiftCard,
+  redeemGiftCardAtomic,
+  createCustomGame,
+  deleteCustomGame,
+  encryptLoginVault,
+  decryptLoginVault,
+  maskEmailForDisplay,
 };

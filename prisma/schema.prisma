@@ -88,6 +88,7 @@ model AppConfig {
   profitMarginValue Float    @default(15)
   gameCheckSkus     Json     @default("{}")
   disabledGames     Json     @default("[]")
+  membershipConfig  Json     @default("{}")
   googleClientId    String   @default("")
   updatedAt         DateTime @updatedAt
 }
@@ -100,13 +101,16 @@ model Buyer {
   googleId     String?       @unique @map("google_id")
   whatsapp     String        @default("")
   passwordHash String
-  balance      Int           @default(0)
-  token        String?       @unique
-  failedLogins Int           @default(0) @map("failed_logins")
-  lockedUntil  DateTime?     @map("locked_until")
-  createdAt    DateTime      @default(now())
-  deposits     Deposit[]
-  transactions Transaction[]
+  balance            Int                 @default(0)
+  membershipTier     String              @default("regular") @map("membership_tier")
+  token              String?             @unique
+  failedLogins       Int                 @default(0) @map("failed_logins")
+  lockedUntil        DateTime?           @map("locked_until")
+  createdAt          DateTime            @default(now())
+  deposits           Deposit[]
+  transactions       Transaction[]
+  membershipRequests MembershipRequest[]
+  giftCards          GiftCard[]          @relation("GiftCardBuyer")
 }
 
 model Deposit {
@@ -123,6 +127,45 @@ model Deposit {
   updatedAt     DateTime @updatedAt
 
   @@index([buyerId])
+  @@index([createdAt])
+}
+
+model MembershipRequest {
+  id            String   @id
+  buyerId       String
+  buyer         Buyer    @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  buyerUsername String
+  buyerName     String
+  targetTier    String
+  amount        Int
+  paymentMethod String
+  note          String   @default("")
+  status        String   @default("Pending")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([buyerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model GiftCard {
+  id                 String    @id
+  code               String?   @unique
+  buyerId            String?
+  buyer              Buyer?    @relation("GiftCardBuyer", fields: [buyerId], references: [id], onDelete: SetNull)
+  buyerUsername      String    @default("")
+  amount             Int
+  paymentMethod      String    @default("QRIS")
+  status             String    @default("Pending")
+  redeemedById       String?
+  redeemedByUsername String?
+  redeemedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([buyerId])
+  @@index([status])
   @@index([createdAt])
 }
 
