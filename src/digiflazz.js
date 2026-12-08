@@ -1,6 +1,25 @@
 const crypto = require('crypto');
+const { ProxyAgent } = require('undici');
 
 const DIGIFLAZZ_BASE = 'https://api.digiflazz.com/v1';
+
+let cachedProxyUrl = null;
+let cachedProxyAgent = null;
+
+function getProxyDispatcher() {
+  const proxyUrl = (
+    process.env.DIGIFLAZZ_PROXY_URL ||
+    process.env.QUOTAGUARDSTATIC_URL ||
+    process.env.FIXIE_URL ||
+    ''
+  ).trim();
+  if (!proxyUrl) return undefined;
+  if (proxyUrl !== cachedProxyUrl) {
+    cachedProxyUrl = proxyUrl;
+    cachedProxyAgent = new ProxyAgent(proxyUrl);
+  }
+  return cachedProxyAgent;
+}
 
 function md5Sign(username, apiKey, suffix) {
   return crypto
@@ -11,10 +30,12 @@ function md5Sign(username, apiKey, suffix) {
 
 async function postDigiflazz(path, payload) {
   const endpoint = `${DIGIFLAZZ_BASE}${path}`;
+  const dispatcher = getProxyDispatcher();
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    ...(dispatcher ? { dispatcher } : {}),
   });
   const text = await res.text();
   let json;
