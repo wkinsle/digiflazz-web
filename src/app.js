@@ -95,6 +95,27 @@ app.use(
   })
 );
 
+// Di Netlify Functions, serverless-http menaruh body mentah (Buffer) di req.body
+// dan express.json() (body-parser 2) melewatinya. Parse manual agar req.body terisi.
+app.use((req, _res, next) => {
+  if (Buffer.isBuffer(req.body)) {
+    const buf = req.body;
+    const type = String(req.headers['content-type'] || '').toLowerCase();
+    if (type.includes('application/json')) {
+      req.rawBody = buf;
+      try {
+        req.body = buf.length ? JSON.parse(buf.toString('utf8')) : {};
+      } catch {
+        req.body = {};
+      }
+    } else if (type.includes('application/x-www-form-urlencoded')) {
+      req.rawBody = buf;
+      req.body = Object.fromEntries(new URLSearchParams(buf.toString('utf8')));
+    }
+  }
+  next();
+});
+
 // Normalize Netlify Functions base path if present
 app.use((req, _res, next) => {
   if (req.url.startsWith('/.netlify/functions/api')) {
