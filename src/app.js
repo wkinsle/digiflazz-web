@@ -2861,7 +2861,17 @@ app.post('/api/orders/:refId/check-qris', async (req, res) => {
         },
       });
       if (upd.count > 0) {
-        await dispatchOrderToDigiflazzIdempotent(tx.provider_ref_id, cfg, 'shopeepay-detector');
+        const dispatched = await dispatchOrderToDigiflazzIdempotent(
+          tx.provider_ref_id,
+          cfg,
+          'shopeepay-detector'
+        );
+        if (!dispatched.ok) {
+          await refundBuyerOrderIfEligible(
+            tx.provider_ref_id,
+            dispatched.transaction?.message || dispatched.reason || 'Transaksi gagal'
+          );
+        }
       }
       const freshTx = await findTransactionByRefId(tx.provider_ref_id);
       return res.json({
@@ -3350,7 +3360,13 @@ async function handleIpaymuWebhook(req, res) {
         },
       });
       const cfg = await getConfig();
-      await dispatchOrderToDigiflazzIdempotent(refId, cfg, 'ipaymu-webhook');
+      const dispatched = await dispatchOrderToDigiflazzIdempotent(refId, cfg, 'ipaymu-webhook');
+      if (!dispatched.ok) {
+        await refundBuyerOrderIfEligible(
+          refId,
+          dispatched.transaction?.message || dispatched.reason || 'Transaksi gagal'
+        );
+      }
     }
 
     return res.status(200).json({ ok: true, status: 'received' });
