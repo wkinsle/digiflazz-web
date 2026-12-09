@@ -6,6 +6,7 @@ const multer = require('multer');
 
 const {
   IS_SERVERLESS,
+  prisma,
   getConfig,
   saveConfig,
   getSiteSettings,
@@ -83,6 +84,9 @@ const {
   createTransaction,
   requestDeposit,
 } = require('./digiflazz');
+const { createIpaymuPayment, checkIpaymuTransaction } = require('./ipaymu');
+const QRCode = require('qrcode');
+const { buildDynamic: buildDynamicQris, isValid: isValidQris } = require('./qris');
 
 const app = express();
 
@@ -109,6 +113,7 @@ app.use(
     },
   })
 );
+app.use(express.urlencoded({ extended: false }));
 
 // Di Netlify Functions, serverless-http menaruh body mentah (Buffer) di req.body
 // dan express.json() (body-parser 2) melewatinya. Parse manual agar req.body terisi.
@@ -580,6 +585,12 @@ function sanitizeTxForBuyer(tx) {
     expires_at: tx.expires_at || null,
     buyerContact: tx.buyerContact || '',
     hasProof: Boolean(tx.proof_data || tx.proof_mime),
+    paymentUrl: tx.raw?.ipaymu?.url || '',
+    dynamicQrImage: tx.raw?.dynamicQris?.qrImage || '',
+    hasQrisAutoCheck: Boolean(
+      process.env.SHOPEEPAY_DETECTOR_URL && process.env.SHOPEEPAY_DETECTOR_API_KEY
+    ),
+    refundedToWallet: flowSt === 'REFUNDED',
     status: buyerStatus,
     sn: buyerStatus === 'Sukses' ? tx.sn || '' : '',
     message: '',
@@ -593,13 +604,26 @@ async function syncPendingPaidTransactions(txs, cfg) {
   const apiKey = String(cfg?.apiKey || '').trim();
   if (!username || !apiKey || !Array.isArray(txs) || txs.length === 0) return false;
 
+  const allProds = await listAllProducts();
+  const manualSkuSet = new Set(
+    (allProds || [])
+      .filter((p) => p.provider_type === 'MANUAL')
+      .map((p) => p.sku_code)
+  );
+
   const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
   const pendingPaid = txs
     .filter((t) => {
       const flow = String(t.flow_status || '').toUpperCase();
       const ord = String(t.order_status || '').toUpperCase();
+      const stLower = String(t.status || '').toLowerCase();
       const createdMs = new Date(t.createdAt || t.created_at || 0).getTime();
+      const isManual =
+        manualSkuSet.has(t.buyer_sku_code) ||
+        stLower.includes('manual') ||
+        Boolean(t.raw?.loginVault);
       return (
+        !isManual &&
         flow === 'PROCESSING' &&
         ord === 'PROCESSING' &&
         t.buyer_sku_code &&
@@ -1308,6 +1332,7 @@ app.get('/api/config', async (req, res) => {
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
         membershipConfig: cfg.membershipConfig || {},
         turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
+        hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
       },
     });
   }
@@ -1336,6 +1361,7 @@ app.get('/api/config', async (req, res) => {
       membershipConfig: cfg.membershipConfig || {},
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
+      hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
     },
   });
 });
@@ -1932,6 +1958,92 @@ app.get('/api/store/games', async (req, res) => {
   });
 });
 
+// --- Daftar Harga Publik (Reguler vs Membership Tom / TomTom / TomTomTom) ---
+app.get('/api/price-table', async (_req, res) => {
+  const [cfg, cached, dbGames, dbProducts] = await Promise.all([
+    getConfig(),
+    getPricelistCache('prepaid'),
+    listGames(),
+    listAllProducts(),
+  ]);
+  const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
+  const dbProductBySku = new Map((dbProducts || []).map((p) => [p.sku_code, p]));
+  const allGames = getAllGamesMerged(dbGames);
+
+  const mc = cfg.membershipConfig || {};
+  const dTom = Number(mc.tom?.discountPercent ?? 1);
+  const dTomTom = Number(mc.tomtom?.discountPercent ?? 2);
+  const dTomTomTom = Number(mc.tomtomtom?.discountPercent ?? 3);
+
+  const calcTier = (basePrice, customSell, discPct) => {
+    if (customSell !== null) {
+      if (discPct <= 0) return customSell;
+      const d = Math.round(customSell * (1 - discPct / 100));
+      return basePrice > 0 ? Math.max(basePrice + 1, d) : Math.max(0, d);
+    }
+    return calculateSellingPrice(basePrice, cfg, discPct);
+  };
+
+  const rows = [];
+  for (const game of allGames) {
+    if ((cfg.disabledGames || []).includes(game.id)) continue;
+    const seenSkus = new Set();
+
+    for (const p of prepaidList) {
+      if (!matchProductToGame(p, game) || isCheckNicknameProduct(p)) continue;
+      seenSkus.add(p.buyer_sku_code);
+      const override = dbProductBySku.get(p.buyer_sku_code);
+      const basePrice = Number(p.price) || 0;
+      const customSell = override?.is_custom_price ? Number(override.sell_price) : null;
+      const isActive =
+        override !== undefined
+          ? Boolean(override.is_active) && Boolean(p.buyer_product_status) && Boolean(p.seller_product_status)
+          : Boolean(p.buyer_product_status) && Boolean(p.seller_product_status);
+
+      rows.push({
+        game_id: game.id,
+        game_name: game.shortName || game.name,
+        sku_code: p.buyer_sku_code,
+        product_name: override?.is_custom_name ? override.name : p.product_name,
+        is_active: isActive,
+        price_regular: calcTier(basePrice, customSell, 0),
+        price_tom: calcTier(basePrice, customSell, dTom),
+        price_tomtom: calcTier(basePrice, customSell, dTomTom),
+        price_tomtomtom: calcTier(basePrice, customSell, dTomTomTom),
+      });
+    }
+
+    for (const mp of dbProducts || []) {
+      if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
+        const basePrice = Number(mp.base_price || 0);
+        const customSell = Number(mp.sell_price || 0);
+        rows.push({
+          game_id: game.id,
+          game_name: game.shortName || game.name,
+          sku_code: mp.sku_code,
+          product_name: mp.name,
+          is_active: Boolean(mp.is_active),
+          price_regular: calcTier(basePrice, customSell, 0),
+          price_tom: calcTier(basePrice, customSell, dTom),
+          price_tomtom: calcTier(basePrice, customSell, dTomTom),
+          price_tomtomtom: calcTier(basePrice, customSell, dTomTomTom),
+        });
+      }
+    }
+  }
+
+  res.json({
+    ok: true,
+    tiers: {
+      regular: { name: 'Regular', discountPercent: 0 },
+      tom: { name: mc.tom?.name || 'Tier Tom', discountPercent: dTom },
+      tomtom: { name: mc.tomtom?.name || 'Tier TomTom', discountPercent: dTomTom },
+      tomtomtom: { name: mc.tomtomtom?.name || 'Tier TomTomTom', discountPercent: dTomTomTom },
+    },
+    products: rows,
+  });
+});
+
 // --- Cek ID & Server Game via Digiflazz API ---
 app.post('/api/game/check-id', async (req, res) => {
   try {
@@ -2412,6 +2524,96 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
+    // Opsi A2: Bayar otomatis via iPaymu Payment Gateway
+    if (cleanMethod === 'IPAYMU') {
+      const va = String(process.env.IPAYMU_VA || '').trim();
+      const ipaymuKey = String(process.env.IPAYMU_API_KEY || '').trim();
+      const sandbox = process.env.IPAYMU_SANDBOX === 'true';
+      if (!va || !ipaymuKey) {
+        return res.status(400).json({
+          ok: false,
+          error: 'Kredensial iPaymu (IPAYMU_VA & IPAYMU_API_KEY) belum diatur oleh Admin.',
+        });
+      }
+
+      const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
+      const host = req.get('host') || 'tomskyz.netlify.app';
+      const origin = `${proto}://${host}`;
+      const isLocalOrigin = host.includes('localhost') || host.includes('127.0.0.1');
+      const publicBase = isLocalOrigin
+        ? (process.env.PUBLIC_SITE_URL || 'https://tomskyz.netlify.app')
+        : origin;
+      const prodName = dbProduct?.name || cachedProduct?.product_name || skuClean;
+
+      const ipaymuRes = await createIpaymuPayment({
+        va,
+        apiKey: ipaymuKey,
+        sandbox,
+        refId,
+        amount: sellPrice,
+        productName: prodName,
+        buyerName: buyer.name,
+        buyerEmail: buyer.email || 'buyer@tomsky.shop',
+        buyerPhone: buyerContact || buyer.whatsapp || '081284290477',
+        notifyUrl: `${publicBase}/webhook/ipaymu`,
+        returnUrl: `${publicBase}/#/invoice/${encodeURIComponent(refId)}`,
+        cancelUrl: `${publicBase}/#/invoice/${encodeURIComponent(refId)}`,
+      });
+
+      const paymentUrl = ipaymuRes.json?.Data?.Url || ipaymuRes.json?.data?.url || '';
+      const sessionId = ipaymuRes.json?.Data?.SessionID || '';
+      if (!ipaymuRes.ok || !paymentUrl) {
+        return res.status(400).json({
+          ok: false,
+          error: ipaymuRes.json?.Message || ipaymuRes.json?.message || 'Gagal membuat link pembayaran iPaymu.',
+        });
+      }
+
+      const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+      const txRecord = await createTransactionRecord({
+        invoice_number: refId,
+        user_id: buyer.id,
+        product_id: dbProduct ? dbProduct.id : null,
+        target_account: customerNo,
+        amount: sellPrice,
+        unique_code: 0,
+        total_transfer: sellPrice,
+        bank_channel: 'IPAYMU',
+        payment_method: 'IPAYMU',
+        payment_status: 'PENDING',
+        order_status: 'WAITING',
+        flow_status: 'PENDING_PAYMENT',
+        expires_at: expiresAt,
+        provider_ref_id: refId,
+        buyerUsername: buyer.username,
+        gameId: gameId || null,
+        gameName: game ? game.name : cachedProduct?.brand || 'Produk Digital',
+        buyer_sku_code: skuClean,
+        product_name: prodName,
+        verifiedNickname: verifiedNickname || null,
+        paidWithWallet: false,
+        buyerContact: buyerContact || buyer.whatsapp || '',
+        base_price: basePrice,
+        status: 'Menunggu Pembayaran',
+        testing: useTesting,
+        raw: {
+          ...(encryptedRaw || {}),
+          ipaymu: { url: paymentUrl, sessionId, sandbox },
+        },
+      });
+
+      await sendTelegramAlert(
+        `💳 <b>ORDER BARU (iPaymu)</b>\nInvoice: <code>${refId}</code>\nBuyer: @${buyer.username}\nProduk: ${prodName}\nTotal: <b>Rp ${sellPrice.toLocaleString('id-ID')}</b>`
+      );
+
+      return res.status(201).json({
+        ok: true,
+        ipaymuPayment: true,
+        paymentUrl,
+        transaction: sanitizeTxForBuyer(txRecord),
+      });
+    }
+
     // Opsi B: Transfer Manual (BRI, BCA, MANDIRI, BNI, OVO, DANA, GOPAY)
     const bankAccount =
       PAYMENT_ACCOUNTS.find((a) => a.code === cleanMethod) || PAYMENT_ACCOUNTS[0];
@@ -2430,6 +2632,25 @@ app.post('/api/transaction', async (req, res) => {
     const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
     const isNewUser =
       Date.now() - new Date(buyer.createdAt).getTime() < 24 * 60 * 60 * 1000;
+
+    let dynamicQrisData = null;
+    if (bankAccount.code === 'QRIS') {
+      const staticQris = String(process.env.QRIS_STATIC || '').trim();
+      if (staticQris && isValidQris(staticQris)) {
+        try {
+          const payloadStr = buildDynamicQris(staticQris, totalTransfer);
+          const qrImage = await QRCode.toDataURL(payloadStr, { width: 320, margin: 2 });
+          dynamicQrisData = { payload: payloadStr, qrImage };
+        } catch {
+          // Fallback ke gambar QRIS statis jika payload invalid
+        }
+      }
+    }
+
+    const manualRaw =
+      encryptedRaw || dynamicQrisData
+        ? { ...(encryptedRaw || {}), ...(dynamicQrisData ? { dynamicQris: dynamicQrisData } : {}) }
+        : undefined;
 
     const txRecord = await createTransactionRecord({
       invoice_number: refId,
@@ -2458,7 +2679,7 @@ app.post('/api/transaction', async (req, res) => {
       base_price: basePrice,
       status: 'Menunggu Pembayaran',
       testing: useTesting,
-      ...(encryptedRaw ? { raw: encryptedRaw } : {}),
+      ...(manualRaw ? { raw: manualRaw } : {}),
     });
 
     await sendTelegramAlert(
@@ -2585,6 +2806,77 @@ app.get('/api/orders/:refId/invoice', async (req, res) => {
   }
 });
 
+// --- ShopeePay Partner Detector: Cek Pelunasan QRIS Otomatis ---
+app.post('/api/orders/:refId/check-qris', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login.' });
+    }
+
+    const tx = await findTransactionByRefId(req.params.refId);
+    if (!tx || (!isAdmin && tx.user_id !== buyer.id)) {
+      return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+
+    if (tx.flow_status !== 'PENDING_PAYMENT') {
+      return res.json({
+        ok: true,
+        paid: tx.payment_status === 'PAID',
+        transaction: sanitizeTxForBuyer(tx),
+      });
+    }
+
+    const detectorUrl = String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim().replace(/\/$/, '');
+    const detectorKey = String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim();
+    if (!detectorUrl || !detectorKey) {
+      return res.json({ ok: true, paid: false, reason: 'DETECTOR_NOT_CONFIGURED' });
+    }
+
+    const createdSec = Math.floor(new Date(tx.createdAt || tx.created_at).getTime() / 1000);
+    const since = Math.max(0, createdSec - 300);
+    const amount = Number(tx.total_transfer || tx.sell_price || 0);
+    const checkUrl = `${detectorUrl}/check-payment?invoice_id=${encodeURIComponent(tx.provider_ref_id)}&amount=${amount}&since=${since}`;
+
+    const up = await fetch(checkUrl, {
+      headers: { 'X-Api-Key': detectorKey },
+    });
+    const data = await up.json().catch(() => ({}));
+
+    if (data?.error === 'AUTH_EXPIRED') {
+      await sendTelegramAlert('⚠️ <b>SHOPEEPAY TOKEN KADALUARSA!</b>\nSegera perbarui SHOPEEPAY_TOKEN di detector VPS.');
+      return res.json({ ok: true, paid: false, authExpired: true });
+    }
+
+    if (up.ok && data?.paid === true) {
+      const upd = await prisma.transaction.updateMany({
+        where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PENDING_PAYMENT' },
+        data: {
+          payment_status: 'PAID',
+          flow_status: 'PAID',
+          paid_at: new Date(),
+          status: 'Dibayar via QRIS Otomatis',
+        },
+      });
+      if (upd.count > 0) {
+        await dispatchOrderToDigiflazzIdempotent(tx.provider_ref_id, cfg, 'shopeepay-detector');
+      }
+      const freshTx = await findTransactionByRefId(tx.provider_ref_id);
+      return res.json({
+        ok: true,
+        paid: true,
+        transaction: sanitizeTxForBuyer(freshTx),
+      });
+    }
+
+    return res.json({ ok: true, paid: false });
+  } catch (err) {
+    return res.json({ ok: false, paid: false, error: err.message });
+  }
+});
+
 // --- Admin: Verifikasi Transfer Manual, Bukti Bayar, Audit Log & Laporan Harian ---
 app.get('/api/admin/orders/:refId/proof', requireAdminToken, async (req, res) => {
   const row = await getOrderProofRaw(req.params.refId);
@@ -2695,6 +2987,18 @@ app.post('/api/transaction/status', async (req, res) => {
       return res.status(404).json({
         ok: false,
         error: `Transaksi dengan ref_id ${ref_id} tidak ditemukan.`,
+      });
+    }
+
+    const dbProd = await findProductBySku(tx.buyer_sku_code);
+    const isManualOrder =
+      dbProd?.provider_type === 'MANUAL' ||
+      String(tx.status || '').toLowerCase().includes('manual') ||
+      Boolean(tx.raw?.loginVault);
+    if (isManualOrder) {
+      return res.json({
+        ok: true,
+        transaction: isAdmin ? tx : sanitizeTxForBuyer(tx),
       });
     }
     const username = (cfg.username || '').trim();
@@ -2841,6 +3145,44 @@ app.delete('/api/admin/orders/:refId/credentials', requireAdminToken, async (req
   return res.json({ ok: true, message: 'Data login berhasil dihapus permanen.' });
 });
 
+app.post('/api/admin/orders/:refId/complete', requireAdminToken, async (req, res) => {
+  const tx = await findTransactionByRefId(req.params.refId);
+  if (!tx) return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+  const action = String(req.body?.action || 'success').toLowerCase();
+  const sn = String(req.body?.sn || '').trim();
+  const message = String(req.body?.message || '').trim();
+
+  if (action === 'fail') {
+    await updateTransactionRecord(tx.provider_ref_id, {
+      flow_status: 'FAILED',
+      order_status: 'FAILED',
+      status: 'Gagal',
+      message: message || 'Dibatalkan oleh Admin',
+    });
+    await refundBuyerOrderIfEligible(tx.provider_ref_id, message || 'Dibatalkan oleh Admin');
+    const updated = await findTransactionByRefId(tx.provider_ref_id);
+    return res.json({ ok: true, message: 'Order digagalkan & saldo buyer di-refund.', transaction: updated });
+  }
+
+  const updated = await updateTransactionRecord(tx.provider_ref_id, {
+    flow_status: 'SUCCESS',
+    order_status: 'SUCCESS',
+    status: 'Sukses',
+    sn: sn || tx.sn || `MANUAL-${tx.provider_ref_id}`,
+    message: message || 'Transaksi Manual Sukses',
+    completed_at: new Date(),
+  });
+  await createAuditLog({
+    actorRole: 'ADMIN',
+    actorName: req.admin.username,
+    action: 'MANUAL_ORDER_COMPLETED',
+    targetType: 'ORDER',
+    targetId: tx.provider_ref_id,
+    newValue: { sn: updated.sn },
+  });
+  return res.json({ ok: true, message: 'Order manual ditandai Sukses!', transaction: updated });
+});
+
 // --- Daftar Semua Transaksi (Admin Only!) ---
 app.get('/api/transactions', requireAdminToken, async (req, res) => {
   const refId = req.query.ref_id ? String(req.query.ref_id).trim() : '';
@@ -2967,6 +3309,58 @@ async function handleIncomingWebhook(req, res) {
 
 app.post('/webhook/digiflazz', handleIncomingWebhook);
 app.post('/api/webhook', handleIncomingWebhook);
+
+// --- Webhook Callback iPaymu ---
+async function handleIpaymuWebhook(req, res) {
+  try {
+    const body = req.body || {};
+    const refId = String(body.reference_id || body.referenceId || '').trim();
+    const trxId = String(body.trx_id || '').trim();
+    const statusText = String(body.status || '').toLowerCase();
+    const statusCode = String(body.status_code ?? '');
+
+    if (!refId) {
+      return res.status(400).json({ ok: false, error: 'reference_id required' });
+    }
+
+    const tx = await findTransactionByRefId(refId);
+    if (!tx) {
+      return res.status(404).json({ ok: false, error: 'Transaction not found' });
+    }
+
+    const va = String(process.env.IPAYMU_VA || '').trim();
+    const apiKey = String(process.env.IPAYMU_API_KEY || '').trim();
+    const sandbox = process.env.IPAYMU_SANDBOX === 'true';
+
+    let verifiedPaid = statusCode === '1' || statusText === 'berhasil';
+    if (va && apiKey && trxId) {
+      const check = await checkIpaymuTransaction({ va, apiKey, sandbox, transactionId: trxId });
+      const st = check.json?.Data?.Status;
+      verifiedPaid = check.ok && (st === 1 || String(st) === '1' || String(check.json?.Data?.StatusDesc || '').toLowerCase() === 'berhasil');
+    }
+
+    if (verifiedPaid && tx.flow_status === 'PENDING_PAYMENT') {
+      await prisma.transaction.updateMany({
+        where: { provider_ref_id: refId, flow_status: 'PENDING_PAYMENT' },
+        data: {
+          payment_status: 'PAID',
+          flow_status: 'PAID',
+          paid_at: new Date(),
+          status: 'Dibayar via iPaymu',
+        },
+      });
+      const cfg = await getConfig();
+      await dispatchOrderToDigiflazzIdempotent(refId, cfg, 'ipaymu-webhook');
+    }
+
+    return res.status(200).json({ ok: true, status: 'received' });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+}
+
+app.post('/webhook/ipaymu', handleIpaymuWebhook);
+app.post('/api/webhook/ipaymu', handleIpaymuWebhook);
 
 app.get('/api/webhooks', requireAdminToken, async (_req, res) => {
   const list = await listWebhooks();

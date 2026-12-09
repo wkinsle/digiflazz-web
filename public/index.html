@@ -30,6 +30,9 @@
         <button type="button" class="nav-tab active" data-view="buyer">
           Beranda
         </button>
+        <button type="button" class="nav-tab" id="nav-pricelist" data-view="pricelist">
+          Daftar Harga
+        </button>
         <button type="button" class="nav-tab" id="nav-my-history" data-view="buyerpanel" hidden>
           Riwayat Saya
         </button>
@@ -530,7 +533,7 @@
               <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <div>
                   <span style="font-size:0.8rem;color:var(--text-muted);">Membership Saat Ini</span>
-                  <h3 id="bp-mbr-current" style="margin:4px 0 0;">Regular (0% Potongan Margin)</h3>
+                  <h3 id="bp-mbr-current" style="margin:4px 0 0;">Regular (Potongan 0% setiap transaksi)</h3>
                 </div>
                 <span class="bp-tier-badge" id="bp-mbr-badge-lg">Regular</span>
               </div>
@@ -538,7 +541,7 @@
 
             <div class="panel" style="margin-bottom:16px;">
               <h3>Pilih Paket Upgrade Membership</h3>
-              <p class="panel-subtitle">Nikmati potongan margin otomatis di setiap transaksi top-up!</p>
+              <p class="panel-subtitle">Nikmati potongan harga otomatis di setiap transaksi top-up!</p>
               <div id="bp-membership-tiers" class="mbr-tiers-grid" style="margin-top:14px;"></div>
 
               <form id="bp-membership-form" class="stack-form" style="margin-top:16px;">
@@ -595,6 +598,7 @@
                       <th>Total</th>
                       <th>Status</th>
                       <th>SN / Token</th>
+                      <th>Aksi</th>
                     </tr>
                   </thead>
                   <tbody id="bp-tx-tbody"></tbody>
@@ -1371,6 +1375,100 @@
       </div>
     </section>
 
+    <!-- ===================== HALAMAN DAFTAR HARGA (REGULER VS MEMBERSHIP) ===================== -->
+    <section id="view-pricelist" class="view-section">
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Daftar Harga Layanan (Reguler &amp; Membership)</h3>
+            <p class="panel-subtitle">Bandingkan harga Reguler dengan harga khusus Membership (Tier Tom, TomTom, TomTomTom).</p>
+          </div>
+          <a href="#/profile/membership" class="btn btn-primary btn-sm">Upgrade Membership</a>
+        </div>
+        <div class="toolbar" style="margin-top:12px;">
+          <select id="pt-game-filter" style="max-width:240px;">
+            <option value="ALL">Semua Game</option>
+          </select>
+          <input type="text" id="pt-search-input" placeholder="Cari produk atau SKU..." />
+        </div>
+        <div class="table-wrap" style="margin-top:14px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Game</th>
+                <th>Produk</th>
+                <th>Reguler</th>
+                <th id="pt-th-tom">Tier Tom (-1%)</th>
+                <th id="pt-th-tomtom">Tier TomTom (-2%)</th>
+                <th id="pt-th-tomtomtom">Tier TomTomTom (-3%)</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="pt-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== HALAMAN SYARAT & KETENTUAN ===================== -->
+    <section id="view-terms" class="view-section">
+      <div class="panel">
+        <h2>Syarat &amp; Ketentuan — Tomsky Shop</h2>
+        <p class="panel-subtitle">Terakhir diperbarui: Desember 2026</p>
+        <div class="legal-body" style="line-height:1.75;color:#cbd5e1;font-size:0.9rem;margin-top:14px;">
+          <p><strong>1. Ketentuan Umum:</strong> Dengan mengakses dan melakukan transaksi di Tomsky Shop (<code>https://tomskyz.netlify.app</code>), Anda dianggap telah membaca, memahami, dan menyetujui seluruh syarat dan ketentuan yang berlaku.</p>
+          <p><strong>2. Data Akun &amp; ID Tujuan:</strong> Pembeli wajib memastikan User ID, Zone/Server ID, atau data akun game yang dimasukkan sudah benar sebelum melakukan pembayaran. Kesalahan input ID tujuan oleh pembeli berada di luar tanggung jawab Tomsky Shop setelah pesanan diproses ke sistem.</p>
+          <p><strong>3. Pembayaran:</strong> Pembayaran diproses melalui metode yang tersedia di platform (Saldo Tomsky, QRIS, Transfer Bank, maupun Payment Gateway resmi iPaymu). Pesanan hanya diproses setelah pembayaran berhasil diverifikasi.</p>
+          <p><strong>4. Waktu Proses:</strong> Produk top-up otomatis umumnya masuk dalam 1–5 menit. Produk khusus <em>Via Login</em> diproses manual dalam estimasi 20–60 menit secara legal dan bergaransi.</p>
+          <p><strong>5. Layanan Pelanggan:</strong> Jika mengalami kendala transaksi, hubungi CS resmi kami via WhatsApp di <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer">+62 812-8429-0477</a>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== HALAMAN KEBIJAKAN PENGEMBALIAN DANA (REFUND POLICY) ===================== -->
+    <section id="view-refund" class="view-section">
+      <div class="panel">
+        <h2>Kebijakan Pengembalian Dana (Refund Policy)</h2>
+        <p class="panel-subtitle">Jaminan keamanan transaksi di Tomsky Shop</p>
+        <div class="legal-body" style="line-height:1.75;color:#cbd5e1;font-size:0.9rem;margin-top:14px;">
+          <p><strong>1. Pengembalian Dana Otomatis (Gagal Server / Stok Kosong):</strong> Apabila transaksi yang telah dibayar mengalami kegagalan dari sisi server penyedia atau produk sedang gangguan, dana pembeli akan <strong>dikembalikan otomatis 100% ke Saldo Tomsky</strong> milik pembeli tanpa potongan.</p>
+          <p><strong>2. Pembayaran Ganda / Nominal Tidak Sesuai:</strong> Jika terjadi transfer ganda atau kendala verifikasi pembayaran manual/iPaymu, pembeli dapat mengajukan pengecekan melalui WhatsApp CS (+62 812-8429-0477) dengan melampirkan Nomor Faktur (Invoice) dan bukti transfer.</p>
+          <p><strong>3. Transaksi Sukses Tidak Dapat Dibatalkan:</strong> Produk digital yang telah berstatus <strong>Sukses</strong> dan masuk ke ID tujuan tidak dapat dibatalkan atau di-refund.</p>
+          <p><strong>4. Estimasi Pengembalian:</strong> Refund ke Saldo Tomsky diproses seketika (instan), sedangkan pengembalian ke rekening/e-wallet asal diproses maksimal 1x24 jam kerja setelah verifikasi Admin.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== HALAMAN FAQ ===================== -->
+    <section id="view-faq" class="view-section">
+      <div class="panel">
+        <h2>Pertanyaan Umum (FAQ) — Tomsky Shop</h2>
+        <p class="panel-subtitle">Jawaban atas pertanyaan yang paling sering diajukan</p>
+        <div class="legal-body" style="line-height:1.75;color:#cbd5e1;font-size:0.9rem;margin-top:14px;">
+          <p><strong>Q: Berapa lama proses top-up di Tomsky Shop?</strong><br/>A: Untuk produk top-up instan (via ID), pesanan diproses otomatis dalam hitungan detik hingga 5 menit. Untuk layanan Via Login, estimasi proses adalah 20–60 menit.</p>
+          <p><strong>Q: Bagaimana jika pesanan saya gagal padahal saldo sudah terpotong?</strong><br/>A: Sistem kami otomatis mengembalikan (refund) 100% dana ke Saldo Tomsky Anda jika terjadi kegagalan sistem.</p>
+          <p><strong>Q: Apa keuntungan Upgrade Membership (Tom / TomTom / TomTomTom)?</strong><br/>A: Member mendapatkan potongan harga otomatis (1%, 2%, hingga 3%) di setiap transaksi top-up.</p>
+          <p><strong>Q: Bagaimana cara menghubungi Admin jika butuh bantuan?</strong><br/>A: Anda bisa menghubungi WhatsApp CS kami 24/7 di <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer">+62 812-8429-0477</a> atau Instagram <code>@mlbbid_storee</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== HALAMAN KONTAK KAMI ===================== -->
+    <section id="view-contact" class="view-section">
+      <div class="panel">
+        <h2>Kontak Kami — Tomsky Shop</h2>
+        <p class="panel-subtitle">Informasi resmi layanan pelanggan dan alamat usaha Tomsky Shop.</p>
+        <div class="legal-body" style="line-height:1.8;color:#cbd5e1;font-size:0.92rem;margin-top:14px;">
+          <p><strong>Nama Usaha:</strong> Tomsky Shop</p>
+          <p><strong>Email Resmi:</strong> <a href="mailto:pratomo2222@gmail.com">pratomo2222@gmail.com</a></p>
+          <p><strong>Nomor Telepon / WhatsApp CS:</strong> <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer">+62 812-8429-0477</a></p>
+          <p><strong>Alamat Usaha:</strong> Jakarta, DKI Jakarta, Indonesia</p>
+          <p><strong>Jam Operasional Layanan:</strong> Setiap Hari, 24 Jam (CS Aktif 24/7)</p>
+          <p><strong>Sosial Media:</strong> Instagram <a href="https://www.instagram.com/mlbbid_storee" target="_blank" rel="noopener noreferrer">@mlbbid_storee</a> &bull; Facebook <a href="https://www.facebook.com/tomskyshop" target="_blank" rel="noopener noreferrer">Tomsky Shop</a></p>
+        </div>
+      </div>
+    </section>
+
     <!-- ===================== HALAMAN INVOICE ORDER ===================== -->
     <section id="view-invoice" class="view-section">
       <div class="inv-topbar">
@@ -1384,6 +1482,42 @@
 
   <footer class="site-footer">
     <div class="container">
+      <div class="footer-top-grid">
+        <div class="footer-top-col">
+          <h4 class="footer-heading">AKSES CEPAT</h4>
+          <ul class="footer-nav-list">
+            <li><a href="#/">Beranda</a></li>
+            <li><a href="#/daftar-harga">Daftar Harga &amp; Layanan</a></li>
+            <li><a href="#/profile/riwayat-transaksi">Cek Transaksi &amp; Riwayat</a></li>
+            <li><a href="#/profile/gift-card">Klaim Gift Card</a></li>
+            <li><a href="#/profile/membership">Upgrade Membership</a></li>
+          </ul>
+        </div>
+        <div class="footer-top-col">
+          <h4 class="footer-heading">FITUR</h4>
+          <ul class="footer-nav-list">
+            <li><a href="#/daftar-harga">Daftar Layanan</a></li>
+            <li><a href="#/login">Login / Daftar</a></li>
+            <li><a href="#/syarat-ketentuan">Syarat &amp; Ketentuan</a></li>
+            <li><a href="#/kebijakan-refund">Kebijakan Refund</a></li>
+            <li><a href="#/faq">FAQ</a></li>
+            <li><a href="#/kontak">Kontak Kami</a></li>
+            <li><a href="#/profile/isi-saldo">Tomsky Wallet</a></li>
+          </ul>
+        </div>
+        <div class="footer-top-col">
+          <h4 class="footer-heading">DUKUNGAN PELANGGAN TOMSKY SHOP</h4>
+          <p class="footer-support-text">Butuh bantuan transaksi, refund, atau upgrade membership? Hubungi kami melalui kanal resmi:</p>
+          <div class="footer-social-pills">
+            <a href="https://www.instagram.com/mlbbid_storee" target="_blank" rel="noopener noreferrer" class="fsp-btn" title="Instagram">IG</a>
+            <a href="https://www.facebook.com/tomskyshop" target="_blank" rel="noopener noreferrer" class="fsp-btn" title="Facebook">FB</a>
+            <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="fsp-btn" title="WhatsApp">WA</a>
+          </div>
+        </div>
+      </div>
+
+      <hr class="footer-sep" />
+
       <div class="footer-grid">
         <div class="footer-brand-col">
           <div class="footer-brand-top">

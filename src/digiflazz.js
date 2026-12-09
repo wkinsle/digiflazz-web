@@ -140,6 +140,7 @@ async function requestDeposit({ username, apiKey, amount, bank, owner_name }) {
 
 module.exports = {
   DIGIFLAZZ_BASE,
+  getProxyDispatcher,
   md5Sign,
   cekSaldo,
   fetchPriceList,

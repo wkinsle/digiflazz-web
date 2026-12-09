@@ -115,6 +115,9 @@ function switchView(viewName) {
   if (viewName === 'admin' && state.adminUnlocked) {
     loadAdminData();
   }
+  if (viewName === 'pricelist') {
+    loadPublicPriceTable();
+  }
 }
 
 function switchAdminTab(tabName) {
@@ -172,11 +175,22 @@ function applyRoute(rawHash) {
     switchView('buyerpanel');
     return;
   }
-  if (h === '/profile' || p === '/profile') {
+  const PROFILE_ROUTE_TABS = {
+    '/profile': 'overview',
+    '/profile/pengaturan': 'settings',
+    '/profile/isi-saldo': 'deposit',
+    '/profile/riwayat-saldo': 'balance',
+    '/profile/membership': 'membership',
+    '/profile/riwayat-transaksi': 'transactions',
+    '/profile/gift-card': 'giftcard',
+  };
+  if (PROFILE_ROUTE_TABS[h] || PROFILE_ROUTE_TABS[p]) {
+    const tab = PROFILE_ROUTE_TABS[h] || PROFILE_ROUTE_TABS[p] || 'overview';
     if (!state.buyer) {
       showAuthMode('login');
     }
     switchView('buyerpanel');
+    switchBuyerTab(tab, false);
     return;
   }
   if (h === '/tracker' || p === '/tracker') {
@@ -187,6 +201,26 @@ function applyRoute(rawHash) {
     } else {
       switchView('buyer');
     }
+    return;
+  }
+  if (h === '/daftar-harga' || p === '/daftar-harga') {
+    switchView('pricelist');
+    return;
+  }
+  if (h === '/syarat-ketentuan' || p === '/syarat-ketentuan') {
+    switchView('terms');
+    return;
+  }
+  if (h === '/kebijakan-refund' || p === '/kebijakan-refund') {
+    switchView('refund');
+    return;
+  }
+  if (h === '/faq' || p === '/faq') {
+    switchView('faq');
+    return;
+  }
+  if (h === '/kontak' || p === '/kontak') {
+    switchView('contact');
     return;
   }
   if (h.startsWith('/invoice/')) {
@@ -698,6 +732,13 @@ function getPaymentMethodMeta(code) {
       name: 'QRIS (Support All Payment)',
       sub: 'Cukup dengan 1 HP, Unduh dan unggah QR kode ke Ewallet/mBanking milikmu.',
     },
+    IPAYMU: {
+      code: 'IPAYMU',
+      badge: 'IPAYMU',
+      badgeClass: 'is-wallet',
+      name: 'iPaymu (QRIS / VA / E-Wallet Otomatis)',
+      sub: 'Pembayaran otomatis & instan via iPaymu Payment Gateway.',
+    },
     DANA: { code: 'DANA', badge: 'DANA', badgeClass: 'is-dana', name: 'DANA', sub: 'Transfer Manual E-Wallet' },
     GOPAY: { code: 'GOPAY', badge: 'GOPAY', badgeClass: 'is-gopay', name: 'GoPay', sub: 'Transfer Manual E-Wallet' },
     OVO: { code: 'OVO', badge: 'OVO', badgeClass: 'is-ovo', name: 'OVO', sub: 'Transfer Manual E-Wallet' },
@@ -758,7 +799,26 @@ function openPaymentModal() {
   `;
 
   const qrisMeta = getPaymentMethodMeta('QRIS');
+  const ipaymuMeta = getPaymentMethodMeta('IPAYMU');
+  const ipaymuRowHtml = state.config?.hasIpaymu
+    ? `
+    <div class="pay-modal-group-title">Pembayaran Otomatis (iPaymu)</div>
+    <button type="button" class="pay-option-row ${state.selectedPayment === 'IPAYMU' ? 'active' : ''}" data-pay-option="IPAYMU">
+      <div class="pay-option-left">
+        <span class="pay-mini-badge is-wallet">IPAYMU</span>
+        <div class="pay-option-info">
+          <strong>${escapeHtml(ipaymuMeta.name)}</strong>
+          <small>${escapeHtml(ipaymuMeta.sub)}</small>
+        </div>
+      </div>
+      <div class="pay-option-right">
+        <span class="pay-option-price">${escapeHtml(priceLabel)}</span>
+      </div>
+    </button>`
+    : '';
+
   const qrisRowHtml = `
+    ${ipaymuRowHtml}
     <div class="pay-modal-group-title">QRIS (Rekomendasi)</div>
     <button type="button" class="pay-option-row ${state.selectedPayment === 'QRIS' ? 'active' : ''}" data-pay-option="QRIS">
       <span class="pay-ribbon-cheapest">TERMURAH</span>
@@ -818,7 +878,7 @@ function openPaymentModal() {
       e.stopPropagation();
       const action = btn.getAttribute('data-pay-action');
       modal.hidden = true;
-      if (action === 'topup') navigateRoute('/profile');
+      if (action === 'topup') navigateRoute('/profile/isi-saldo');
       if (action === 'login') navigateRoute('/login');
     });
   });
@@ -929,6 +989,10 @@ async function loadInvoicePage(refId) {
     clearInterval(state.invoiceTimer);
     state.invoiceTimer = null;
   }
+  if (state.qrisPollTimer) {
+    clearInterval(state.qrisPollTimer);
+    state.qrisPollTimer = null;
+  }
 
   if (state.activeInvoice?.transaction?.ref_id === refId) {
     renderInvoicePage(state.activeInvoice.transaction, state.activeInvoice.paymentAccount);
@@ -960,6 +1024,10 @@ function renderInvoicePage(tx, paymentAccount = null) {
   if (state.invoiceTimer) {
     clearInterval(state.invoiceTimer);
     state.invoiceTimer = null;
+  }
+  if (state.qrisPollTimer) {
+    clearInterval(state.qrisPollTimer);
+    state.qrisPollTimer = null;
   }
 
   const isPendingPay = tx.flow_status === 'PENDING_PAYMENT';
@@ -995,14 +1063,27 @@ function renderInvoicePage(tx, paymentAccount = null) {
     : '';
 
   let paymentCardHtml = '';
-  if (isPendingPay && acc) {
+  if (isPendingPay && tx.payment_method === 'IPAYMU' && tx.paymentUrl) {
+    paymentCardHtml = `
+      <div class="inv-card inv-pay-card">
+        <p class="inv-pay-note">Klik tombol di bawah untuk menyelesaikan pembayaran otomatis melalui iPaymu:</p>
+        <a href="${escapeHtml(tx.paymentUrl)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="display:inline-flex;align-items:center;gap:8px;font-size:0.95rem;">
+          💳 Bayar Sekarang via iPaymu (${formatRp(totalBayar)})
+        </a>
+        <div style="margin-top:12px;">
+          <button type="button" id="btn-inv-refresh-top" class="btn btn-secondary btn-sm">Refresh Status Pembayaran</button>
+        </div>
+      </div>`;
+  } else if (isPendingPay && acc) {
     paymentCardHtml = `
       <div class="inv-card inv-pay-card">
         <p class="inv-pay-note">Mohon bayar sesuai nominal yang tertera agar pesanan cepat diproses</p>
         <div style="margin-bottom:8px;">
           <span class="pay-mini-badge ${payMeta.badgeClass}" style="height:34px;font-size:0.85rem;padding:0 14px;">${escapeHtml(acc.label)}</span>
         </div>
-        ${acc.qrImage ? `<img src="${escapeHtml(acc.qrImage)}" alt="QRIS Tomsky Shop" class="inv-qris-img" />` : ''}
+        ${tx.dynamicQrImage || acc.qrImage ? `<img src="${escapeHtml(tx.dynamicQrImage || acc.qrImage)}" alt="QRIS Tomsky Shop" class="inv-qris-img" />` : ''}
+        ${tx.dynamicQrImage ? '<div style="font-size:0.78rem;color:#34d399;margin-bottom:8px;">✨ QRIS Dinamis — Nominal otomatis terisi saat di-scan!</div>' : ''}
+        ${acc.code === 'QRIS' && tx.hasQrisAutoCheck ? `<div style="margin-bottom:10px;"><button type="button" id="btn-check-qris-auto" class="btn btn-primary btn-sm">🔄 Cek Pembayaran Otomatis</button><div id="qris-auto-hint" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">Mengecek pelunasan QRIS otomatis setiap 6 detik...</div></div>` : ''}
         <div class="inv-transfer-box">
           <div class="inv-copy-row">
             <span>Tujuan / No. Rekening</span>
@@ -1044,7 +1125,11 @@ function renderInvoicePage(tx, paymentAccount = null) {
   } else if (tx.status === 'Gagal') {
     paymentCardHtml = `
       <div class="inv-card inv-pay-card">
-        <p class="inv-pay-note" style="color:#f87171;font-weight:700;">Transaksi Gagal. Jika Anda membayar dengan Saldo Tomsky, saldo telah dikembalikan otomatis.</p>
+        <p class="inv-pay-note" style="color:#f87171;font-weight:700;">${
+          tx.refundedToWallet || tx.flow_status === 'REFUNDED'
+            ? 'Transaksi Gagal — Dana telah dikembalikan ke Saldo Tomsky.'
+            : 'Transaksi Gagal.'
+        }</p>
       </div>`;
   } else {
     paymentCardHtml = `
@@ -1126,6 +1211,35 @@ function renderInvoicePage(tx, paymentAccount = null) {
     };
     tick();
     state.invoiceTimer = setInterval(tick, 1000);
+
+    if (acc?.code === 'QRIS' && tx.hasQrisAutoCheck) {
+      const checkQrisPaid = async (manual = false) => {
+        if (!window.location.hash.includes(tx.ref_id)) {
+          if (state.qrisPollTimer) clearInterval(state.qrisPollTimer);
+          return;
+        }
+        const r = await apiFetch(`/api/orders/${encodeURIComponent(tx.ref_id)}/check-qris`, {
+          method: 'POST',
+        });
+        if (r.data?.paid && r.data.transaction) {
+          clearInterval(state.qrisPollTimer);
+          state.qrisPollTimer = null;
+          showToast('Pembayaran QRIS terdeteksi lunas! Pesanan diproses.');
+          state.activeInvoice = { transaction: r.data.transaction, paymentAccount: acc };
+          renderInvoicePage(r.data.transaction, acc);
+          if (state.buyerToken) loadBuyerProfile();
+        } else if (manual) {
+          showToast(
+            r.data?.authExpired
+              ? 'Detector ShopeePay perlu pembaruan token di Admin/VPS.'
+              : 'Pembayaran belum masuk. Coba beberapa detik lagi.'
+          );
+        }
+      };
+      const btnAutoQris = $('#btn-check-qris-auto');
+      if (btnAutoQris) btnAutoQris.addEventListener('click', () => checkQrisPaid(true));
+      state.qrisPollTimer = setInterval(() => checkQrisPaid(false), 6000);
+    }
   }
 
   wrap.querySelectorAll('.btn-inv-copy').forEach((btn) => {
@@ -1737,6 +1851,7 @@ async function loadAdminTransactions() {
           <div class="btn-group">
             <button type="button" class="btn btn-secondary btn-xs btn-admin-cek-tx" data-ref="${escapeHtml(tx.ref_id)}">Cek Status</button>
             ${tx.hasLoginVault ? `<button type="button" class="btn btn-primary btn-xs btn-view-vault" data-ref="${escapeHtml(tx.ref_id)}">🔐 Akun</button>` : ''}
+            ${tx.flow_status === 'PROCESSING' && (tx.hasLoginVault || String(tx.status).toLowerCase().includes('manual')) ? `<button type="button" class="btn btn-primary btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="success">✅ Sukses</button><button type="button" class="btn btn-ghost btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="fail">❌ Batal</button>` : ''}
           </div>
         </td>
       </tr>
@@ -1746,6 +1861,25 @@ async function loadAdminTransactions() {
 
   tbody.querySelectorAll('.btn-view-vault').forEach((btn) => {
     btn.addEventListener('click', () => openLoginVaultModal(btn.dataset.ref));
+  });
+
+  tbody.querySelectorAll('.btn-manual-complete').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const act = btn.dataset.act;
+      const sn = act === 'success' ? prompt('Masukkan SN / Catatan (opsional):', '') : '';
+      if (act === 'success' && sn === null) return;
+      if (act === 'fail' && !confirm('Gagalkan order ini & refund saldo buyer?')) return;
+      const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(btn.dataset.ref)}/complete`, {
+        method: 'POST',
+        body: JSON.stringify({ action: act, sn: sn || '' }),
+      });
+      if (r.data?.ok) {
+        showToast(r.data.message);
+        loadAdminTransactions();
+      } else {
+        showToast(r.data?.error || 'Gagal memperbarui order', 'err');
+      }
+    });
   });
 
   $$('.btn-admin-cek-tx').forEach((btn) => {
@@ -1880,7 +2014,7 @@ async function loadBuyerProfile() {
     $('#bp-mbr-badge-lg').textContent = tierInfo.label;
   }
   if ($('#bp-mbr-current')) {
-    $('#bp-mbr-current').textContent = `${tierInfo.label} (Potongan ${tierInfo.disc}% Margin)`;
+    $('#bp-mbr-current').textContent = `${tierInfo.label} (Potongan ${tierInfo.disc}% setiap transaksi)`;
   }
   if ($('#bp-phone-text')) $('#bp-phone-text').textContent = `📱 ${state.buyer.whatsapp || '-'}`;
   if ($('#bp-email-text')) $('#bp-email-text').textContent = `✉️ ${state.buyer.email || '-'}`;
@@ -1932,24 +2066,45 @@ async function loadBuyerProfile() {
         <td>${escapeHtml(t.product_name)}</td>
         <td><code>${escapeHtml(t.customer_no)}</code></td>
         <td>${formatRp(t.sell_price)}</td>
-        <td><span class="status-tag ${statusTagClass(t.status)}">${escapeHtml(t.status)}</span></td>
+        <td>
+          <span class="status-tag ${statusTagClass(t.status)}">${escapeHtml(t.status)}</span>
+          ${t.refundedToWallet || t.flow_status === 'REFUNDED' ? '<br><small style="color:#34d399;">Dikembalikan ke saldo Tomsky</small>' : ''}
+        </td>
         <td><code>${escapeHtml(t.sn || '-')}</code></td>
+        <td>
+          <a href="#/invoice/${encodeURIComponent(t.ref_id)}" class="btn ${t.flow_status === 'PENDING_PAYMENT' ? 'btn-primary' : 'btn-secondary'} btn-xs" style="text-decoration:none;white-space:nowrap;">
+            ${t.flow_status === 'PENDING_PAYMENT' ? '💳 Bayar / Buka' : '📄 Buka Invoice'}
+          </a>
+        </td>
       </tr>`
         )
         .join('')
-    : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada transaksi top-up.</td></tr>`;
+    : `<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">Belum ada transaksi top-up.</td></tr>`;
 
   renderMembershipSection(membershipRequests);
   renderGiftCardsSection(giftCards);
 }
 
-function switchBuyerTab(tabName) {
+const TAB_TO_PROFILE_HASH = {
+  overview: '#/profile',
+  settings: '#/profile/pengaturan',
+  deposit: '#/profile/isi-saldo',
+  balance: '#/profile/riwayat-saldo',
+  membership: '#/profile/membership',
+  transactions: '#/profile/riwayat-transaksi',
+  giftcard: '#/profile/gift-card',
+};
+
+function switchBuyerTab(tabName, updateHash = true) {
   $$('.bp-nav-btn[data-bptab]').forEach((btn) =>
     btn.classList.toggle('active', btn.dataset.bptab === tabName)
   );
   $$('.bp-tab-panel').forEach((panel) =>
     panel.classList.toggle('active', panel.id === `bptab-${tabName}`)
   );
+  if (updateHash && TAB_TO_PROFILE_HASH[tabName] && window.location.hash !== TAB_TO_PROFILE_HASH[tabName]) {
+    history.replaceState(null, '', TAB_TO_PROFILE_HASH[tabName]);
+  }
   if (tabName === 'giftcard') {
     if (!state.gcCaptchaToken) loadGiftCardCaptcha();
     ensureTurnstileRendered();
@@ -1971,7 +2126,7 @@ function renderMembershipSection(requests = []) {
       (t) => `
       <button type="button" class="mbr-tier-card ${state.selectedUpgradeTier === t.id ? 'active' : ''}" data-tier="${t.id}" data-price="${t.price}">
         <strong>${escapeHtml(t.name)}</strong>
-        <span class="mbr-tier-disc">Potongan ${escapeHtml(t.disc)}% Margin</span>
+        <span class="mbr-tier-disc">Potongan ${escapeHtml(t.disc)}% setiap transaksi</span>
         <span class="mbr-tier-price">${formatRp(t.price)}</span>
       </button>`
     )
@@ -2656,6 +2811,79 @@ async function loadAdminBuyers() {
   });
 }
 
+// --- Daftar Harga Publik (Reguler vs Membership) ---
+async function loadPublicPriceTable() {
+  const tbody = $('#pt-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Memuat daftar harga...</td></tr>`;
+  const res = await apiFetch('/api/price-table');
+  if (!res.data?.ok) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#f87171">Gagal memuat daftar harga.</td></tr>`;
+    return;
+  }
+
+  state.priceTable = res.data.products || [];
+  const tiers = res.data.tiers || {};
+  if ($('#pt-th-tom')) $('#pt-th-tom').textContent = `${tiers.tom?.name || 'Tier Tom'} (-${tiers.tom?.discountPercent ?? 1}%)`;
+  if ($('#pt-th-tomtom')) $('#pt-th-tomtom').textContent = `${tiers.tomtom?.name || 'Tier TomTom'} (-${tiers.tomtom?.discountPercent ?? 2}%)`;
+  if ($('#pt-th-tomtomtom')) $('#pt-th-tomtomtom').textContent = `${tiers.tomtomtom?.name || 'Tier TomTomTom'} (-${tiers.tomtomtom?.discountPercent ?? 3}%)`;
+
+  const sel = $('#pt-game-filter');
+  if (sel) {
+    const prev = sel.value || 'ALL';
+    const gameMap = new Map();
+    for (const p of state.priceTable) {
+      if (!gameMap.has(p.game_id)) gameMap.set(p.game_id, p.game_name);
+    }
+    sel.innerHTML =
+      `<option value="ALL">Semua Game (${gameMap.size})</option>` +
+      Array.from(gameMap.entries())
+        .map(([id, name]) => `<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`)
+        .join('');
+    if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  renderPublicPriceTable();
+}
+
+function renderPublicPriceTable() {
+  const tbody = $('#pt-tbody');
+  if (!tbody) return;
+  const gameFilter = $('#pt-game-filter')?.value || 'ALL';
+  const q = ($('#pt-search-input')?.value || '').trim().toLowerCase();
+
+  const filtered = (state.priceTable || []).filter((p) => {
+    const matchGame = gameFilter === 'ALL' || p.game_id === gameFilter;
+    const matchQ =
+      !q ||
+      p.product_name.toLowerCase().includes(q) ||
+      p.sku_code.toLowerCase().includes(q) ||
+      p.game_name.toLowerCase().includes(q);
+    return matchGame && matchQ;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Tidak ada produk yang cocok.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .slice(0, 300)
+    .map(
+      (p) => `
+      <tr>
+        <td><strong>${escapeHtml(p.game_name)}</strong></td>
+        <td>${escapeHtml(p.product_name)}<br><small style="color:var(--text-muted)"><code>${escapeHtml(p.sku_code)}</code></small></td>
+        <td><strong>${formatRp(p.price_regular)}</strong></td>
+        <td style="color:#60a5fa;">${formatRp(p.price_tom)}</td>
+        <td style="color:#fbbf24;">${formatRp(p.price_tomtom)}</td>
+        <td style="color:#f472b6;font-weight:700;">${formatRp(p.price_tomtomtom)}</td>
+        <td><span class="status-tag ${p.is_active ? 'sukses' : 'gagal'}">${p.is_active ? 'Tersedia' : 'Gangguan'}</span></td>
+      </tr>`
+    )
+    .join('');
+}
+
 // --- Event Listeners ---
 document.addEventListener('DOMContentLoaded', () => {
   loadConfigAndStore();
@@ -2796,6 +3024,11 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#order-login-password').addEventListener('input', updateCheckoutSummary);
   }
   $('#order-zone-select').addEventListener('change', updateCheckoutSummary);
+
+  const ptGameFilter = $('#pt-game-filter');
+  if (ptGameFilter) ptGameFilter.addEventListener('change', renderPublicPriceTable);
+  const ptSearchInput = $('#pt-search-input');
+  if (ptSearchInput) ptSearchInput.addEventListener('input', renderPublicPriceTable);
 
   const addCustomGameForm = $('#add-custom-game-form');
   if (addCustomGameForm) {

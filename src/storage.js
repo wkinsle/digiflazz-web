@@ -205,7 +205,6 @@ async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh 
     const updated = await tx.transaction.updateMany({
       where: {
         provider_ref_id: String(refId),
-        paidWithWallet: true,
         payment_status: 'PAID',
         user_id: { not: null },
         flow_status: { not: 'REFUNDED' },
@@ -222,12 +221,13 @@ async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh 
     const order = await tx.transaction.findUnique({
       where: { provider_ref_id: String(refId) },
     });
-    if (!order || !order.user_id || Number(order.amount || 0) <= 0) {
+    const refundAmt = Number(order?.total_transfer || order?.amount || 0);
+    if (!order || !order.user_id || refundAmt <= 0) {
       return { refunded: false };
     }
     const buyer = await tx.buyer.update({
       where: { id: order.user_id },
-      data: { balance: { increment: Number(order.amount) } },
+      data: { balance: { increment: refundAmt } },
     });
     await tx.auditLog.create({
       data: {
@@ -236,17 +236,17 @@ async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh 
         action: 'WALLET_REFUNDED',
         targetType: 'ORDER',
         targetId: String(refId),
-        oldValue: { balance: buyer.balance - Number(order.amount) },
+        oldValue: { balance: buyer.balance - refundAmt },
         newValue: {
           balance: buyer.balance,
-          refundedAmount: Number(order.amount),
+          refundedAmount: refundAmt,
           reason: String(reason || ''),
         },
       },
     });
     return {
       refunded: true,
-      amount: Number(order.amount),
+      amount: refundAmt,
       buyerBalance: buyer.balance,
       order,
     };
