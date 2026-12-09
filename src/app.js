@@ -215,6 +215,7 @@ function extractNicknameFromDigiflazz(data) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
+    version: '1.1',
     runtime: IS_SERVERLESS ? 'netlify-functions' : 'localhost-express',
     timestamp: new Date().toISOString(),
   });
