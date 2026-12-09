@@ -46,6 +46,7 @@ const {
   getPricelistCache,
   setPricelistCache,
   getGameIdCache,
+  getGameIdCacheBySku,
   saveGameIdCache,
   PAYMENT_ACCOUNTS,
   expireStaleBuyerOrders,
@@ -783,12 +784,23 @@ app.post('/api/buyer/membership/upgrade', async (req, res) => {
   const targetTier = String(req.body?.targetTier || '').trim().toLowerCase();
   const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim().toUpperCase();
   const cfg = await getConfig();
+  const disabledPayments = Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [];
+  if (disabledPayments.includes(paymentMethod)) {
+    return res.status(400).json({ ok: false, error: `Metode pembayaran ${paymentMethod} sedang dinonaktifkan oleh Admin.` });
+  }
+  const allowedMethods = ['SALDO_BUYER', ...PAYMENT_ACCOUNTS.map((a) => a.code)];
+  if (!allowedMethods.includes(paymentMethod)) {
+    return res.status(400).json({ ok: false, error: 'Metode pembayaran tidak valid.' });
+  }
   const tierInfo = cfg.membershipConfig?.[targetTier];
   if (!tierInfo || !['tom', 'tomtom', 'tomtomtom'].includes(targetTier)) {
     return res.status(400).json({ ok: false, error: 'Tier membership tidak valid.' });
   }
 
   const amount = Math.max(0, Math.round(Number(tierInfo.price || 0)));
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ ok: false, error: 'Harga tier membership tidak valid.' });
+  }
   const reqId = `MBR-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
   if (paymentMethod === 'SALDO_BUYER') {
@@ -928,8 +940,17 @@ app.post('/api/buyer/gift-cards', async (req, res) => {
   }
   const amount = Math.round(Number(req.body?.amount || 0));
   const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim().toUpperCase();
-  if (!amount || amount < 5000 || amount > 10000000) {
+  if (!Number.isFinite(amount) || amount < 5000 || amount > 10000000) {
     return res.status(400).json({ ok: false, error: 'Nominal Gift Card minimal Rp 5.000 dan maksimal Rp 10.000.000.' });
+  }
+  const cfg = await getConfig();
+  const disabledPayments = Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [];
+  if (disabledPayments.includes(paymentMethod)) {
+    return res.status(400).json({ ok: false, error: `Metode pembayaran ${paymentMethod} sedang dinonaktifkan oleh Admin.` });
+  }
+  const allowedMethods = ['SALDO_BUYER', ...PAYMENT_ACCOUNTS.map((a) => a.code)];
+  if (!allowedMethods.includes(paymentMethod)) {
+    return res.status(400).json({ ok: false, error: 'Metode pembayaran tidak valid.' });
   }
 
   const gcId = `GC-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -1054,16 +1075,29 @@ app.post('/api/buyer/deposit', async (req, res) => {
   const paymentMethod = String(req.body?.paymentMethod || 'QRIS').trim();
   const note = String(req.body?.note || '').trim();
 
-  if (!amount || amount < 5000) {
+  if (!Number.isFinite(amount) || amount < 5000 || amount > 50000000) {
     return res.status(400).json({
       ok: false,
-      error: 'Minimal isi saldo adalah Rp 5.000.',
+      error: 'Nominal isi saldo harus antara Rp 5.000 hingga Rp 50.000.000.',
     });
   }
 
   const cleanMethod = paymentMethod.toUpperCase();
-  const paymentAccount =
-    PAYMENT_ACCOUNTS.find((a) => a.code === cleanMethod) || PAYMENT_ACCOUNTS[0];
+  const cfg = await getConfig();
+  const disabledPayments = Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [];
+  if (disabledPayments.includes(cleanMethod)) {
+    return res.status(400).json({
+      ok: false,
+      error: `Metode pembayaran ${cleanMethod} sedang dinonaktifkan oleh Admin.`,
+    });
+  }
+  const paymentAccount = PAYMENT_ACCOUNTS.find((a) => a.code === cleanMethod);
+  if (!paymentAccount) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Metode pembayaran isi saldo tidak valid.',
+    });
+  }
 
   const depositRecord = await createDeposit({
     id: `DEP-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
@@ -1331,6 +1365,7 @@ app.get('/api/config', async (req, res) => {
         profitMarginType: cfg.profitMarginType || 'percent',
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
         membershipConfig: cfg.membershipConfig || {},
+        disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
         turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
         hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
       },
@@ -1358,6 +1393,7 @@ app.get('/api/config', async (req, res) => {
       profitMarginValue: Number(cfg.profitMarginValue ?? 15),
       gameCheckSkus: cfg.gameCheckSkus || {},
       disabledGames: cfg.disabledGames || [],
+      disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
@@ -1404,6 +1440,9 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   }
   if (Array.isArray(body.disabledGames)) {
     patch.disabledGames = body.disabledGames;
+  }
+  if (Array.isArray(body.disabledPayments)) {
+    patch.disabledPayments = body.disabledPayments.map((x) => String(x).trim().toUpperCase());
   }
   if (body.membershipConfig && typeof body.membershipConfig === 'object') {
     patch.membershipConfig = {
@@ -1489,11 +1528,13 @@ app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, re
 // --- Admin: Kelola Produk (Edit Harga/Nama/Foto Produk Digiflazz & Tambah Produk Manual) ---
 app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
   const [cfg, rawProducts] = await Promise.all([getConfig(), listAllProducts()]);
+  const discMap = cfg.productDiscounts || {};
   const products = rawProducts.map((p) => ({
     ...p,
     sell_price: p.is_custom_price
       ? Number(p.sell_price)
       : calculateSellingPrice(p.base_price, cfg),
+    discount_amount: Math.max(0, Number(discMap[p.sku_code] || 0)),
   }));
   res.json({ ok: true, products });
 });
@@ -1540,10 +1581,161 @@ app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
     if (!updated) {
       return res.status(404).json({ ok: false, error: 'Produk tidak ditemukan.' });
     }
+    if (req.body?.discount_amount !== undefined && !Number.isNaN(Number(req.body.discount_amount))) {
+      const cfg = await getConfig();
+      const nextDiscounts = { ...(cfg.productDiscounts || {}) };
+      const amt = Math.max(0, Math.round(Number(req.body.discount_amount || 0)));
+      if (amt > 0) nextDiscounts[updated.sku_code] = amt;
+      else delete nextDiscounts[updated.sku_code];
+      await saveConfig({ productDiscounts: nextDiscounts });
+    }
     return res.json({ ok: true, product: updated });
   } catch (err) {
     return res.status(400).json({ ok: false, error: `Gagal update produk: ${err.message}` });
   }
+});
+
+// --- Admin & Buyer: Kode Promo ---
+function computePromoDiscount(promo, price, skuCode) {
+  if (!promo || !promo.isActive) return { ok: false, error: 'Kode promo tidak aktif.' };
+  if (promo.maxUses > 0 && Number(promo.usedCount || 0) >= promo.maxUses) {
+    return { ok: false, error: 'Kuota kode promo sudah habis.' };
+  }
+  const skus = Array.isArray(promo.productSkus) ? promo.productSkus : [];
+  if (skus.length > 0 && skuCode && !skus.includes(String(skuCode).trim())) {
+    return { ok: false, error: 'Kode promo tidak berlaku untuk produk ini.' };
+  }
+  const p = Math.max(0, Number(price || 0));
+  const val = Math.max(0, Number(promo.discountValue || 0));
+  const disc =
+    promo.discountType === 'percent'
+      ? Math.round((p * Math.min(100, val)) / 100)
+      : Math.round(val);
+  return { ok: true, discountAmount: Math.max(0, Math.min(p, disc)) };
+}
+
+app.get('/api/admin/promos', requireAdminToken, async (_req, res) => {
+  const cfg = await getConfig();
+  return res.json({ ok: true, promos: Array.isArray(cfg.promoCodes) ? cfg.promoCodes : [] });
+});
+
+app.post('/api/admin/promos', requireAdminToken, async (req, res) => {
+  const { code, discountType, discountValue, maxUses, productSkus } = req.body || {};
+  const cleanCode = String(
+    code || `TOM-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+  )
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  const val = Number(discountValue || 0);
+  if (!cleanCode || Number.isNaN(val) || val <= 0) {
+    return res.status(400).json({ ok: false, error: 'Kode promo dan nilai diskon (> 0) wajib diisi.' });
+  }
+  const cfg = await getConfig();
+  const list = Array.isArray(cfg.promoCodes) ? [...cfg.promoCodes] : [];
+  if (list.some((x) => x.code === cleanCode)) {
+    return res.status(409).json({ ok: false, error: `Kode promo ${cleanCode} sudah ada.` });
+  }
+  const newPromo = {
+    id: `PROMO-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    code: cleanCode,
+    discountType: discountType === 'percent' ? 'percent' : 'fixed',
+    discountValue: discountType === 'percent' ? Math.min(90, val) : Math.round(val),
+    maxUses: Math.max(0, Math.round(Number(maxUses || 0))),
+    usedCount: 0,
+    productSkus: Array.isArray(productSkus) ? productSkus.map((s) => String(s).trim()).filter(Boolean) : [],
+    isActive: true,
+    createdAt: new Date().toISOString(),
+  };
+  list.unshift(newPromo);
+  await saveConfig({ promoCodes: list });
+  return res.status(201).json({ ok: true, promo: newPromo });
+});
+
+app.patch('/api/admin/promos/:id', requireAdminToken, async (req, res) => {
+  const cfg = await getConfig();
+  const list = Array.isArray(cfg.promoCodes) ? [...cfg.promoCodes] : [];
+  const idx = list.findIndex((p) => p.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ ok: false, error: 'Promo tidak ditemukan.' });
+  if (typeof req.body?.isActive === 'boolean') {
+    list[idx] = { ...list[idx], isActive: req.body.isActive };
+  }
+  await saveConfig({ promoCodes: list });
+  return res.json({ ok: true, promo: list[idx] });
+});
+
+app.delete('/api/admin/promos/:id', requireAdminToken, async (req, res) => {
+  const cfg = await getConfig();
+  const list = (Array.isArray(cfg.promoCodes) ? cfg.promoCodes : []).filter(
+    (p) => p.id !== req.params.id
+  );
+  await saveConfig({ promoCodes: list });
+  return res.json({ ok: true });
+});
+
+app.post('/api/promo/validate', async (req, res) => {
+  const { code, sku_code, price } = req.body || {};
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!cleanCode) {
+    return res.status(400).json({ ok: false, error: 'Masukkan kode promo.' });
+  }
+  const cfg = await getConfig();
+  const promo = (cfg.promoCodes || []).find((p) => p.code === cleanCode);
+  if (!promo) {
+    return res.status(404).json({ ok: false, error: 'Kode promo tidak ditemukan.' });
+  }
+
+  // Hitung harga asli dari server jika sku_code dikirim (abaikan manipulasi harga dari client)
+  let serverPrice = Math.max(0, Number(price || 0));
+  const skuClean = String(sku_code || '').trim();
+  if (skuClean) {
+    const buyer = await getBuyerFromReq(req);
+    const isAdminBuyer = isValidAdminRequest(req, cfg);
+    const discountPct = !isAdminBuyer && buyer ? getBuyerMembershipDiscount(buyer, cfg) : 0;
+    const [cached, dbProduct] = await Promise.all([
+      getPricelistCache('prepaid'),
+      findProductBySku(skuClean),
+    ]);
+    const cachedProduct = (cached?.data || []).find((p) => p.buyer_sku_code === skuClean);
+    const basePrice = dbProduct
+      ? Number(dbProduct.base_price)
+      : cachedProduct
+        ? Number(cachedProduct.price) || 0
+        : 0;
+    let computed = isAdminBuyer && basePrice > 0
+      ? basePrice
+      : dbProduct?.is_custom_price
+        ? Number(dbProduct.sell_price)
+        : basePrice > 0
+          ? calculateSellingPrice(basePrice, cfg, discountPct)
+          : 0;
+    if (!isAdminBuyer && dbProduct?.is_custom_price && discountPct > 0) {
+      const disc = Math.round(computed * (1 - discountPct / 100));
+      computed = basePrice > 0 ? Math.max(basePrice + 1, disc) : Math.max(0, disc);
+    }
+    if (!isAdminBuyer) {
+      const prodDisc = Math.max(0, Number(cfg.productDiscounts?.[skuClean] || 0));
+      if (prodDisc > 0) {
+        computed = basePrice > 0 ? Math.max(basePrice + 1, computed - prodDisc) : Math.max(100, computed - prodDisc);
+      }
+    }
+    if (computed > 0) {
+      serverPrice = computed;
+    }
+  }
+
+  const check = computePromoDiscount(promo, serverPrice, skuClean);
+  if (!check.ok) {
+    return res.status(400).json({ ok: false, error: check.error });
+  }
+  return res.json({
+    ok: true,
+    code: promo.code,
+    discountType: promo.discountType,
+    discountValue: promo.discountValue,
+    discountAmount: check.discountAmount,
+    finalPrice: Math.max(0, serverPrice - check.discountAmount),
+  });
 });
 
 app.delete('/api/admin/products/:id', requireAdminToken, async (req, res) => {
@@ -1860,14 +2052,19 @@ app.get('/api/store/games', async (req, res) => {
     listAllProducts(),
     getBuyerFromReq(req),
   ]);
-  const discountPct = getBuyerMembershipDiscount(buyer, cfg);
+  const isAdmin = isValidAdminRequest(req, cfg);
+  const discountPct = isAdmin ? 0 : getBuyerMembershipDiscount(buyer, cfg);
+  const productDiscounts = cfg.productDiscounts || {};
   const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
   const dbThumbMap = new Map((dbGames || []).map((g) => [g.id, g.thumbnail || '']));
   const dbProductBySku = new Map((dbProducts || []).map((p) => [p.sku_code, p]));
   const allGames = getAllGamesMerged(dbGames);
 
   const games = allGames.map((game) => {
-    const customCheck = cfg.gameCheckSkus?.[game.id] || {};
+    const customCheck =
+      cfg.gameCheckSkus?.[game.id] ||
+      (game.id === 'mlbb-gift-skin' ? cfg.gameCheckSkus?.['mobile-legends'] : null) ||
+      {};
     const autoDetectedSku = autoDetectCheckSkuForGame(game, prepaidList);
     const checkSku =
       customCheck.sku !== undefined
@@ -1882,12 +2079,19 @@ app.get('/api/store/games', async (req, res) => {
         seenSkus.add(p.buyer_sku_code);
         const override = dbProductBySku.get(p.buyer_sku_code);
         const basePrice = Number(p.price) || 0;
-        let sellPrice = override?.is_custom_price
-          ? Number(override.sell_price)
-          : calculateSellingPrice(basePrice, cfg, discountPct);
-        if (override?.is_custom_price && discountPct > 0) {
+        let sellPrice = isAdmin
+          ? basePrice
+          : override?.is_custom_price
+            ? Number(override.sell_price)
+            : calculateSellingPrice(basePrice, cfg, discountPct);
+        if (!isAdmin && override?.is_custom_price && discountPct > 0) {
           const disc = Math.round(sellPrice * (1 - discountPct / 100));
           sellPrice = basePrice > 0 ? Math.max(basePrice + 1, disc) : Math.max(0, disc);
+        }
+        const prodDisc = !isAdmin ? Math.max(0, Number(productDiscounts[p.buyer_sku_code] || 0)) : 0;
+        const originalPrice = sellPrice;
+        if (prodDisc > 0) {
+          sellPrice = basePrice > 0 ? Math.max(basePrice + 1, sellPrice - prodDisc) : Math.max(100, sellPrice - prodDisc);
         }
         const isActive =
           override !== undefined
@@ -1903,6 +2107,9 @@ app.get('/api/store/games', async (req, res) => {
           type: p.type,
           base_price: basePrice,
           sell_price: sellPrice,
+          original_price: prodDisc > 0 && sellPrice < originalPrice ? originalPrice : null,
+          discount_amount: prodDisc,
+          isAdminCostPrice: isAdmin,
           is_active: isActive,
           unlimited_stock: Boolean(p.unlimited_stock),
           stock: Number(p.stock || 0),
@@ -1916,6 +2123,13 @@ app.get('/api/store/games', async (req, res) => {
     // Gabungkan produk Manual (non-Digiflazz) untuk game ini
     for (const mp of dbProducts || []) {
       if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
+        const mBase = Number(mp.base_price || 0);
+        let mSell = isAdmin && mBase > 0 ? mBase : Number(mp.sell_price || 0);
+        const mDisc = !isAdmin ? Math.max(0, Number(productDiscounts[mp.sku_code] || 0)) : 0;
+        const mOrig = mSell;
+        if (mDisc > 0) {
+          mSell = mBase > 0 ? Math.max(mBase + 1, mSell - mDisc) : Math.max(100, mSell - mDisc);
+        }
         matchedProducts.push({
           buyer_sku_code: mp.sku_code,
           product_name: mp.name,
@@ -1924,8 +2138,11 @@ app.get('/api/store/games', async (req, res) => {
           category: game.category,
           brand: game.shortName,
           type: 'Manual',
-          base_price: Number(mp.base_price || 0),
-          sell_price: Number(mp.sell_price || 0),
+          base_price: mBase,
+          sell_price: mSell,
+          original_price: mDisc > 0 && mSell < mOrig ? mOrig : null,
+          discount_amount: mDisc,
+          isAdminCostPrice: isAdmin,
           is_active: Boolean(mp.is_active),
           unlimited_stock: true,
           stock: 999,
@@ -2045,6 +2262,8 @@ app.get('/api/price-table', async (_req, res) => {
 });
 
 // --- Cek ID & Server Game via Digiflazz API ---
+const checkIdInFlightMap = new Map();
+
 app.post('/api/game/check-id', async (req, res) => {
   try {
     const cfg = await getConfig();
@@ -2085,7 +2304,10 @@ app.post('/api/game/check-id', async (req, res) => {
 
     const cached = (await getPricelistCache('prepaid')) || { data: [] };
     const prepaidList = Array.isArray(cached.data) ? cached.data : [];
-    const savedGameCfg = cfg.gameCheckSkus?.[game.id] || {};
+    const savedGameCfg =
+      cfg.gameCheckSkus?.[game.id] ||
+      (game.id === 'mlbb-gift-skin' ? cfg.gameCheckSkus?.['mobile-legends'] : null) ||
+      {};
     const autoSku = autoDetectCheckSkuForGame(game, prepaidList);
 
     const isAdminCaller = isValidAdminRequest(req, cfg);
@@ -2114,7 +2336,9 @@ app.post('/api/game/check-id', async (req, res) => {
     // Cek cache database terlebih dahulu agar tidak berulang kali hit API Digiflazz
     const forceRefresh = isAdminCaller && Boolean(req.body?.forceRefresh);
     if (!forceRefresh) {
-      const cachedId = await getGameIdCache(game.id, customerNo);
+      const cachedId =
+        (await getGameIdCache(game.id, customerNo)) ||
+        (await getGameIdCacheBySku(skuUsed, customerNo));
       if (cachedId) {
         return res.json({
           ok: true,
@@ -2137,78 +2361,102 @@ app.post('/api/game/check-id', async (req, res) => {
       }
     }
 
-    const refId = `CHK-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const useTesting =
       isAdminCaller && typeof testing === 'boolean' ? testing : Boolean(cfg.testingMode);
     const txApiKey = useTesting && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
+    const inflightKey = `${skuUsed}:${customerNo}:${useTesting ? 'test' : 'prod'}`;
 
-    let upstream = await createTransaction({
-      username,
-      apiKey: txApiKey,
-      buyer_sku_code: skuUsed,
-      customer_no: customerNo,
-      ref_id: refId,
-      testing: useTesting,
-    });
+    let promise = !forceRefresh ? checkIdInFlightMap.get(inflightKey) : null;
+    const joinedInFlight = Boolean(promise);
+    if (!promise) {
+      promise = (async () => {
+        const refId = `CHK-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+        let upstream = await createTransaction({
+          username,
+          apiKey: txApiKey,
+          buyer_sku_code: skuUsed,
+          customer_no: customerNo,
+          ref_id: refId,
+          testing: useTesting,
+        });
 
-    // Jika masih Pending (rc 03), polling otomatis maks 3x (jeda 1.5 dtk) dengan ref_id yang sama
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const d = upstream.json?.data || {};
-      const st = String(d.status || '').toLowerCase();
-      const rcCode = String(d.rc || '');
-      if (st !== 'pending' && rcCode !== '03') break;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      upstream = await createTransaction({
-        username,
-        apiKey: txApiKey,
-        buyer_sku_code: skuUsed,
-        customer_no: customerNo,
-        ref_id: refId,
-        testing: useTesting,
+        // Jika masih Pending (rc 03), polling otomatis maks 3x (jeda 1.5 dtk) dengan ref_id yang sama
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const d = upstream.json?.data || {};
+          const st = String(d.status || '').toLowerCase();
+          const rcCode = String(d.rc || '');
+          if (st !== 'pending' && rcCode !== '03') break;
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          upstream = await createTransaction({
+            username,
+            apiKey: txApiKey,
+            buyer_sku_code: skuUsed,
+            customer_no: customerNo,
+            ref_id: refId,
+            testing: useTesting,
+          });
+        }
+
+        const data = upstream.json?.data || {};
+        const statusText = String(data.status || '');
+        const rc = String(data.rc || '');
+        const nickname = extractNicknameFromDigiflazz(data);
+        const isSuccess =
+          statusText.toLowerCase() === 'sukses' || rc === '00';
+        const isPending =
+          statusText.toLowerCase() === 'pending' || rc === '03';
+
+        if (isSuccess) {
+          await saveGameIdCache({
+            gameId: game.id,
+            customerNo,
+            nickname,
+            status: statusText || 'Sukses',
+            rc: rc || '00',
+            message: data.message || upstream.json?.message || 'Transaksi Sukses',
+            sn: data.sn || null,
+            skuUsed,
+            raw: upstream.json,
+          });
+        }
+
+        return {
+          httpStatus: upstream.ok ? 200 : upstream.status,
+          payload: {
+            ok: isSuccess || isPending,
+            valid: isSuccess,
+            pending: isPending,
+            cached: false,
+            gameId: game.id,
+            gameName: game.name,
+            customerNo,
+            skuUsed,
+            refId,
+            testing: useTesting,
+            nickname: nickname || null,
+            status: statusText || (upstream.ok ? 'Unknown' : 'Error'),
+            rc: rc || null,
+            message: data.message || upstream.json?.message || 'Tidak ada pesan dari Digiflazz.',
+            sn: data.sn || null,
+            raw: upstream.json,
+          },
+        };
+      })().finally(() => {
+        if (checkIdInFlightMap.get(inflightKey) === promise) {
+          checkIdInFlightMap.delete(inflightKey);
+        }
       });
+
+      if (!forceRefresh) {
+        checkIdInFlightMap.set(inflightKey, promise);
+      }
     }
 
-    const data = upstream.json?.data || {};
-    const statusText = String(data.status || '');
-    const rc = String(data.rc || '');
-    const nickname = extractNicknameFromDigiflazz(data);
-    const isSuccess =
-      statusText.toLowerCase() === 'sukses' || rc === '00';
-    const isPending =
-      statusText.toLowerCase() === 'pending' || rc === '03';
-
-    if (isSuccess) {
-      await saveGameIdCache({
-        gameId: game.id,
-        customerNo,
-        nickname,
-        status: statusText || 'Sukses',
-        rc: rc || '00',
-        message: data.message || upstream.json?.message || 'Transaksi Sukses',
-        sn: data.sn || null,
-        skuUsed,
-        raw: upstream.json,
-      });
-    }
-
-    return res.status(upstream.ok ? 200 : upstream.status).json({
-      ok: isSuccess || isPending,
-      valid: isSuccess,
-      pending: isPending,
-      cached: false,
-      gameId: game.id,
-      gameName: game.name,
-      customerNo,
-      skuUsed,
-      refId,
-      testing: useTesting,
-      nickname: nickname || null,
-      status: statusText || (upstream.ok ? 'Unknown' : 'Error'),
-      rc: rc || null,
-      message: data.message || upstream.json?.message || 'Tidak ada pesan dari Digiflazz.',
-      sn: data.sn || null,
-      raw: upstream.json,
-    });
+    const result = await promise;
+    const responsePayload = joinedInFlight
+      ? { ...result.payload, cached: true, deduplicated: true }
+      : result.payload;
+    return res.status(result.httpStatus).json(responsePayload);
   } catch (err) {
     return res.status(500).json({
       ok: false,
@@ -2237,7 +2485,7 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
   // Proteksi Keuangan 1: Pastikan harga modal tidak melebihi harga jual
   const basePrice = Number(locked.base_price || 0);
   const sellPrice = Number(locked.amount || 0);
-  if (basePrice > 0 && basePrice >= sellPrice) {
+  if (basePrice > 0 && basePrice > sellPrice) {
     const updated = await updateTransactionRecord(refId, {
       flow_status: 'FAILED',
       order_status: 'FAILED',
@@ -2415,29 +2663,78 @@ app.post('/api/transaction', async (req, res) => {
       (p) => p.buyer_sku_code === skuClean
     );
 
-    const discountPct = getBuyerMembershipDiscount(buyer, cfg);
+    if (dbProduct && dbProduct.is_active === false) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Produk sedang dinonaktifkan oleh Admin.',
+      });
+    }
+    if (
+      !dbProduct?.is_custom_price &&
+      cachedProduct &&
+      (cachedProduct.buyer_product_status === false || cachedProduct.seller_product_status === false)
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Produk sedang gangguan / tidak tersedia di server.',
+      });
+    }
+
+    const isAdminBuyer = isValidAdminRequest(req, cfg);
+    const discountPct = isAdminBuyer ? 0 : getBuyerMembershipDiscount(buyer, cfg);
     const basePrice = dbProduct
       ? Number(dbProduct.base_price)
       : cachedProduct
         ? Number(cachedProduct.price) || 0
         : 0;
-    let sellPrice = dbProduct?.is_custom_price
-      ? Number(dbProduct.sell_price)
-      : basePrice > 0
-        ? calculateSellingPrice(basePrice, cfg, discountPct)
-        : 0;
-    if (dbProduct?.is_custom_price && discountPct > 0) {
+    let sellPrice = isAdminBuyer && basePrice > 0
+      ? basePrice
+      : dbProduct?.is_custom_price
+        ? Number(dbProduct.sell_price)
+        : basePrice > 0
+          ? calculateSellingPrice(basePrice, cfg, discountPct)
+          : 0;
+    if (!isAdminBuyer && dbProduct?.is_custom_price && discountPct > 0) {
       const disc = Math.round(sellPrice * (1 - discountPct / 100));
       sellPrice = basePrice > 0 ? Math.max(basePrice + 1, disc) : Math.max(0, disc);
     }
 
-    if (!sellPrice || sellPrice <= 0) {
+    if (!isAdminBuyer) {
+      const prodDisc = Math.max(0, Number(cfg.productDiscounts?.[skuClean] || 0));
+      if (prodDisc > 0) {
+        sellPrice = basePrice > 0 ? Math.max(basePrice + 1, sellPrice - prodDisc) : Math.max(100, sellPrice - prodDisc);
+      }
+
+      const cleanPromo = String(req.body?.promoCode || '').trim().toUpperCase();
+      if (cleanPromo) {
+        const promoList = Array.isArray(cfg.promoCodes) ? [...cfg.promoCodes] : [];
+        const pIdx = promoList.findIndex((p) => p.code === cleanPromo);
+        if (pIdx === -1) {
+          return res.status(400).json({ ok: false, error: 'Kode promo tidak ditemukan.' });
+        }
+        const check = computePromoDiscount(promoList[pIdx], sellPrice, skuClean);
+        if (!check.ok || check.discountAmount <= 0) {
+          return res.status(400).json({ ok: false, error: check.error || 'Kode promo tidak berlaku.' });
+        }
+        sellPrice =
+          basePrice > 0
+            ? Math.max(basePrice + 1, sellPrice - check.discountAmount)
+            : Math.max(100, sellPrice - check.discountAmount);
+        promoList[pIdx] = {
+          ...promoList[pIdx],
+          usedCount: Number(promoList[pIdx].usedCount || 0) + 1,
+        };
+        await saveConfig({ promoCodes: promoList });
+      }
+    }
+
+    if (!Number.isFinite(sellPrice) || sellPrice <= 0) {
       return res.status(404).json({
         ok: false,
         error: 'Produk tidak ditemukan atau belum disinkronkan oleh Admin.',
       });
     }
-    if (basePrice >= sellPrice) {
+    if (!isAdminBuyer && basePrice >= sellPrice) {
       return res.status(400).json({
         ok: false,
         error: 'Produk sedang dalam penyesuaian margin harga. Silakan pilih produk lain.',
@@ -2445,6 +2742,20 @@ app.post('/api/transaction', async (req, res) => {
     }
 
     const cleanMethod = String(paymentMethod || 'BCA').trim().toUpperCase();
+    const allowedOrderMethods = ['SALDO_BUYER', 'IPAYMU', ...PAYMENT_ACCOUNTS.map((a) => a.code)];
+    if (!allowedOrderMethods.includes(cleanMethod)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Metode pembayaran tidak valid.',
+      });
+    }
+    const disabledPayments = Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [];
+    if (disabledPayments.includes(cleanMethod)) {
+      return res.status(400).json({
+        ok: false,
+        error: `Metode pembayaran ${cleanMethod} sedang dinonaktifkan oleh Admin.`,
+      });
+    }
     const refId = `TRX-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
     const useTesting = Boolean(cfg.testingMode);
 

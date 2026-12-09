@@ -260,11 +260,21 @@
                 <input type="text" id="order-contact" placeholder="Contoh: 081234567890" />
               </div>
 
+              <div class="field" style="margin-top: 10px;">
+                <label for="order-promo-code">Kode Promo <span class="opt">Opsional</span></label>
+                <div style="display:flex;gap:8px;">
+                  <input type="text" id="order-promo-code" placeholder="Contoh: HEMAT10" style="text-transform:uppercase;" />
+                  <button type="button" id="btn-apply-promo" class="btn btn-secondary btn-sm">Pakai</button>
+                </div>
+                <small id="promo-applied-hint" style="display:none;margin-top:4px;"></small>
+              </div>
+
               <div class="checkout-summary" id="checkout-summary">
                 <div class="sum-row"><span>Game</span><strong id="sum-game">-</strong></div>
                 <div class="sum-row"><span>Produk</span><strong id="sum-product">Belum dipilih</strong></div>
                 <div class="sum-row"><span>ID Tujuan</span><strong id="sum-target">-</strong></div>
                 <div class="sum-row"><span>Nickname</span><strong id="sum-nick">-</strong></div>
+                <div class="sum-row" id="sum-promo-row" hidden><span>Diskon Promo</span><strong id="sum-promo-val" style="color:#34d399;">-Rp 0</strong></div>
                 <div class="sum-row sum-total"><span>Total Bayar</span><strong id="sum-price">Rp 0</strong></div>
               </div>
 
@@ -776,6 +786,8 @@
         <div class="admin-subtabs">
           <button type="button" class="subtab-btn active" data-admintab="products">Produk &amp; Margin</button>
           <button type="button" class="subtab-btn" data-admintab="buyers">Deposit &amp; Verifikasi Bayar <span id="admin-pending-badge" class="badge-testing" style="margin-left:4px;" hidden>0</span></button>
+          <button type="button" class="subtab-btn" data-admintab="payments">💳 Payment</button>
+          <button type="button" class="subtab-btn" data-admintab="promos">🎟️ Kode Promo</button>
           <button type="button" class="subtab-btn" data-admintab="appearance">Tampilan, Banner &amp; Telegram</button>
           <button type="button" class="subtab-btn" data-admintab="checkid">Cek ID Game (Digiflazz)</button>
           <button type="button" class="subtab-btn" data-admintab="transactions">Riwayat Transaksi</button>
@@ -902,6 +914,7 @@
                     <th>Nama Produk</th>
                     <th>Modal</th>
                     <th>Harga Jual</th>
+                    <th>Diskon (Rp)</th>
                     <th>Aktif</th>
                     <th>Aksi</th>
                   </tr>
@@ -1370,6 +1383,96 @@
                 <li>Tambahkan IP outbound / whitelist sesuai kebutuhan di Digiflazz (atau gunakan mode tanpa whitelist IP jika tersedia di akun Anda), lalu arahkan Webhook Digiflazz ke <code>https://domain-anda.netlify.app/webhook/digiflazz</code>.</li>
               </ol>
             </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab: Kode Promo -->
+        <div id="admintab-promos" class="admintab-panel">
+          <div class="panel">
+            <h3>Buat / Generate Kode Promo</h3>
+            <p class="panel-subtitle">Atur potongan Persen (%) atau Nominal Rupiah (Rp), dan pilih produk mana saja yang mendapat diskon.</p>
+            <form id="admin-create-promo-form" class="stack-form" style="margin-top:14px;">
+              <div class="form-row-3">
+                <div class="field">
+                  <label for="promo-code-input">Kode Promo</label>
+                  <div style="display:flex;gap:6px;">
+                    <input type="text" id="promo-code-input" placeholder="Kosongkan untuk acak / isi custom" style="text-transform:uppercase;" />
+                    <button type="button" id="btn-gen-promo-code" class="btn btn-secondary btn-xs">🎲 Acak</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="promo-type">Tipe Diskon</label>
+                  <select id="promo-type">
+                    <option value="percent">Persen (%)</option>
+                    <option value="fixed">Nominal Rupiah (Rp)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="promo-value">Nilai Diskon</label>
+                  <input type="number" id="promo-value" min="1" placeholder="Contoh: 10 atau 5000" required />
+                </div>
+              </div>
+              <div class="field" style="max-width:240px;">
+                <label for="promo-max-uses">Batas Pemakaian <span class="opt">(0 = Tanpa Batas)</span></label>
+                <input type="number" id="promo-max-uses" min="0" value="0" />
+              </div>
+
+              <div class="field">
+                <label>Produk Khusus yang Mendapat Diskon (Ceklis):</label>
+                <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:6px 0;">
+                  <label class="checkbox-row" style="margin:0;">
+                    <input type="checkbox" id="promo-all-products" checked />
+                    <span>Berlaku untuk SEMUA Produk</span>
+                  </label>
+                  <input type="text" id="promo-prod-search" placeholder="Cari produk untuk diceklis..." style="max-width:260px;padding:6px 10px;font-size:0.82rem;" />
+                </div>
+                <div id="promo-products-checklist" class="promo-checklist-box" hidden></div>
+              </div>
+
+              <button type="submit" class="btn btn-primary">Simpan &amp; Aktifkan Kode Promo</button>
+            </form>
+          </div>
+
+          <div class="panel">
+            <h3>Daftar Kode Promo</h3>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Kode</th>
+                    <th>Potongan</th>
+                    <th>Produk Berlaku</th>
+                    <th>Terpakai</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-promos-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab: Payment Methods Toggle -->
+        <div id="admintab-payments" class="admintab-panel">
+          <div class="panel">
+            <h3>Kelola Metode Pembayaran (Aktif / Nonaktif)</h3>
+            <p class="panel-subtitle">Centang metode pembayaran yang ingin ditampilkan ke pembeli. Hilangkan centang iPaymu jika masih dalam tahap sandbox/review.</p>
+            <form id="admin-payments-toggle-form" class="stack-form" style="margin-top:14px;">
+              <div id="admin-payments-toggle-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;">
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="SALDO_BUYER" checked /><span>Saldo Tomsky (Wallet)</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="IPAYMU" checked /><span>iPaymu (Otomatis)</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="QRIS" checked /><span>QRIS</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="DANA" checked /><span>DANA</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="GOPAY" checked /><span>GoPay</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="OVO" checked /><span>OVO</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="BCA" checked /><span>Transfer BCA</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="BRI" checked /><span>Transfer BRI</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="MANDIRI" checked /><span>Transfer Mandiri</span></label>
+                <label class="checkbox-row"><input type="checkbox" class="adm-pay-toggle" value="BNI" checked /><span>Transfer BNI</span></label>
+              </div>
+              <button type="submit" class="btn btn-primary" style="margin-top:12px;">Simpan Metode Pembayaran</button>
+            </form>
           </div>
         </div>
       </div>

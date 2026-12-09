@@ -459,6 +459,16 @@ async function loadConfigAndStore() {
     if ($('#adm-mbr-tomtomtom-price')) $('#adm-mbr-tomtomtom-price').value = mc.tomtomtom?.price ?? 300000;
     initGoogleSignIn(state.config.googleClientId || '');
     initTurnstileWidgets(state.config.turnstileSiteKey || '');
+
+    const disabledPays = new Set((state.config.disabledPayments || []).map((x) => String(x).toUpperCase()));
+    $$('.adm-pay-toggle').forEach((chk) => {
+      chk.checked = !disabledPays.has(chk.value.toUpperCase());
+    });
+    if (disabledPays.has(String(state.selectedPayment || '').toUpperCase())) {
+      const fallbackOrder = ['QRIS', 'SALDO_BUYER', 'DANA', 'GOPAY', 'BCA', 'BRI', 'MANDIRI', 'BNI', 'OVO', 'IPAYMU'];
+      state.selectedPayment = fallbackOrder.find((m) => !disabledPays.has(m)) || 'QRIS';
+      updatePaymentTriggerUI();
+    }
   }
 
   if (storeRes.data?.ok) {
@@ -559,7 +569,7 @@ function openGameOrder(gameId) {
     passInput.required = isViaLogin;
   }
   if (btnCheckId) {
-    btnCheckId.hidden = isViaLogin || Boolean(game.isManualGame);
+    btnCheckId.hidden = isViaLogin || !game.checkSku;
   }
 
   if (game.needsServer) {
@@ -666,7 +676,11 @@ function renderOrderProducts() {
           ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" style="width:40px;height:40px;border-radius:8px;object-fit:cover;margin-bottom:6px;" />` : ''}
           <div class="prod-name">${escapeHtml(p.product_name)}</div>
           ${!p.is_active ? '<div class="prod-sku">(Sedang Gangguan)</div>' : ''}
-          <div class="prod-price">${formatRp(p.sell_price)}</div>
+          <div class="prod-price">
+            ${p.original_price ? `<span class="prod-orig-price">${formatRp(p.original_price)}</span>` : ''}
+            ${formatRp(p.sell_price)}
+            ${p.isAdminCostPrice ? '<span class="admin-cost-pill">Modal</span>' : ''}
+          </div>
         </div>
       `;
     })
@@ -698,8 +712,27 @@ function updateCheckoutSummary() {
     : 'Belum dipilih';
   $('#sum-target').textContent = target;
   $('#sum-nick').textContent = state.verifiedNickname || 'Belum dicek';
+
+  const baseSell = state.selectedProduct ? Number(state.selectedProduct.sell_price || 0) : 0;
+  let promoDisc = 0;
+  const promoRow = $('#sum-promo-row');
+  if (
+    state.appliedPromo &&
+    state.selectedProduct &&
+    state.appliedPromo.sku === state.selectedProduct.buyer_sku_code
+  ) {
+    promoDisc = Number(state.appliedPromo.discountAmount || 0);
+    if (promoRow) {
+      promoRow.hidden = false;
+      $('#sum-promo-val').textContent = `-${formatRp(promoDisc)}`;
+    }
+  } else if (promoRow) {
+    promoRow.hidden = true;
+  }
+
+  const finalDisplayPrice = Math.max(0, baseSell - promoDisc);
   $('#sum-price').textContent = state.selectedProduct
-    ? formatRp(state.selectedProduct.sell_price)
+    ? `${formatRp(finalDisplayPrice)}${state.selectedProduct.isAdminCostPrice ? ' (Harga Asli Admin)' : ''}`
     : 'Rp 0';
 
   const passVal = $('#order-login-password')?.value || '';
@@ -775,8 +808,10 @@ function openPaymentModal() {
   const buyerBal = state.buyer ? Number(state.buyer.balance || 0) : 0;
   const walletLoggedIn = Boolean(state.buyer);
   const walletEnough = walletLoggedIn && (price === 0 || buyerBal >= price);
+  const disabledSet = new Set((state.config?.disabledPayments || []).map((x) => String(x).toUpperCase()));
 
-  const walletRowHtml = `
+  const walletRowHtml = !disabledSet.has('SALDO_BUYER')
+    ? `
     <div class="pay-modal-group-title">Saldo Tomsky</div>
     <div class="pay-option-row ${!walletEnough ? 'is-disabled' : ''} ${state.selectedPayment === 'SALDO_BUYER' ? 'active' : ''}" data-pay-option="${walletEnough ? 'SALDO_BUYER' : ''}">
       <div class="pay-option-left">
@@ -796,12 +831,14 @@ function openPaymentModal() {
         }
       </div>
     </div>
-  `;
+  `
+    : '';
 
   const qrisMeta = getPaymentMethodMeta('QRIS');
   const ipaymuMeta = getPaymentMethodMeta('IPAYMU');
-  const ipaymuRowHtml = state.config?.hasIpaymu
-    ? `
+  const ipaymuRowHtml =
+    state.config?.hasIpaymu && !disabledSet.has('IPAYMU')
+      ? `
     <div class="pay-modal-group-title">Pembayaran Otomatis (iPaymu)</div>
     <button type="button" class="pay-option-row ${state.selectedPayment === 'IPAYMU' ? 'active' : ''}" data-pay-option="IPAYMU">
       <div class="pay-option-left">
@@ -815,10 +852,10 @@ function openPaymentModal() {
         <span class="pay-option-price">${escapeHtml(priceLabel)}</span>
       </div>
     </button>`
-    : '';
+      : '';
 
-  const qrisRowHtml = `
-    ${ipaymuRowHtml}
+  const qrisSingleHtml = !disabledSet.has('QRIS')
+    ? `
     <div class="pay-modal-group-title">QRIS (Rekomendasi)</div>
     <button type="button" class="pay-option-row ${state.selectedPayment === 'QRIS' ? 'active' : ''}" data-pay-option="QRIS">
       <span class="pay-ribbon-cheapest">TERMURAH</span>
@@ -833,10 +870,16 @@ function openPaymentModal() {
         <span class="pay-option-price">${escapeHtml(priceLabel)}</span>
       </div>
     </button>
-  `;
+  `
+    : '';
 
-  const otherCodes = ['DANA', 'GOPAY', 'OVO', 'BCA', 'BRI', 'MANDIRI', 'BNI'];
-  const otherRowsHtml = `
+  const qrisRowHtml = `${ipaymuRowHtml}${qrisSingleHtml}`;
+
+  const otherCodes = ['DANA', 'GOPAY', 'OVO', 'BCA', 'BRI', 'MANDIRI', 'BNI'].filter(
+    (c) => !disabledSet.has(c)
+  );
+  const otherRowsHtml = otherCodes.length
+    ? `
     <div class="pay-modal-group-title">E-Wallet / Dompet Digital &amp; Transfer Bank</div>
     ${otherCodes
       .map((code) => {
@@ -857,7 +900,8 @@ function openPaymentModal() {
         `;
       })
       .join('')}
-  `;
+  `
+    : '';
 
   body.innerHTML = walletRowHtml + qrisRowHtml + otherRowsHtml;
 
@@ -888,22 +932,37 @@ function openPaymentModal() {
 
 async function handleCheckGameId(e) {
   e.preventDefault();
+  if (state.isCheckingGameId) return;
   const g = state.selectedGame;
   if (!g) return;
 
   const userId = $('#order-user-id').value.trim();
   const zoneId = getZoneValue();
-  const btn = $('#btn-check-game-id');
-  btn.disabled = true;
-  btn.textContent = 'Mengecek ID...';
+  if (!state.checkedIdResults) state.checkedIdResults = {};
+  const clientCacheKey = `${g.checkSku || g.id}:${userId}:${zoneId}`;
 
-  const res = await apiFetch('/api/game/check-id', {
-    method: 'POST',
-    body: JSON.stringify({ gameId: g.id, userId, zoneId }),
-  });
-
-  btn.disabled = false;
-  btn.textContent = 'Cek Nickname';
+  let res;
+  if (state.checkedIdResults[clientCacheKey]) {
+    res = { data: state.checkedIdResults[clientCacheKey] };
+  } else {
+    const btn = $('#btn-check-game-id');
+    state.isCheckingGameId = true;
+    btn.disabled = true;
+    btn.textContent = 'Mengecek ID...';
+    try {
+      res = await apiFetch('/api/game/check-id', {
+        method: 'POST',
+        body: JSON.stringify({ gameId: g.id, userId, zoneId }),
+      });
+      if (res.data?.ok && res.data?.valid) {
+        state.checkedIdResults[clientCacheKey] = res.data;
+      }
+    } finally {
+      state.isCheckingGameId = false;
+      btn.disabled = false;
+      btn.textContent = 'Cek Nickname';
+    }
+  }
 
   const box = $('#check-id-result');
   box.hidden = false;
@@ -953,6 +1012,7 @@ async function handleSubmitOrder() {
       userId: $('#order-user-id').value.trim(),
       zoneId: getZoneValue(),
       loginPassword: $('#order-login-password')?.value || '',
+      promoCode: state.appliedPromo?.sku === p.buyer_sku_code ? state.appliedPromo.code : '',
       paymentMethod: state.selectedPayment,
       buyerContact: $('#order-contact').value.trim(),
       verifiedNickname: state.verifiedNickname,
@@ -1432,6 +1492,7 @@ async function handleAdminLogin(e) {
     $('#admin-lock-screen').hidden = true;
     $('#admin-dashboard-content').hidden = false;
     showToast(rememberMe ? 'Login Admin berhasil (disimpan 30 hari)' : 'Login Admin berhasil');
+    loadConfigAndStore();
     loadAdminData();
   } else {
     showToast(res.data?.error || 'Username atau Password salah', 'err');
@@ -1444,6 +1505,7 @@ async function loadAdminData() {
     loadAdminTransactions(),
     loadAdminWebhooks(),
     loadAdminBuyers(),
+    loadAdminPromos(),
   ]);
   renderAdminCheckIdTable();
   renderAdminManualOrders();
@@ -1511,6 +1573,91 @@ async function loadAdminCachedPricelist() {
   }
   renderCustomGamesAdminList();
   renderAdminProductsTable();
+  renderPromoProductsChecklist();
+}
+
+function renderPromoProductsChecklist() {
+  const wrap = $('#promo-products-checklist');
+  if (!wrap) return;
+  const q = ($('#promo-prod-search')?.value || '').trim().toLowerCase();
+  const prods = (state.adminProducts || []).filter(
+    (p) =>
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.sku_code.toLowerCase().includes(q) ||
+      p.game_id.toLowerCase().includes(q)
+  );
+  if (!prods.length) {
+    wrap.innerHTML = `<div style="color:var(--text-muted);font-size:0.8rem;">Tidak ada produk yang cocok.</div>`;
+    return;
+  }
+  const checkedSet = state.promoSelectedSkus || new Set();
+  wrap.innerHTML = prods
+    .slice(0, 150)
+    .map(
+      (p) => `
+      <label class="promo-chk-item">
+        <input type="checkbox" class="promo-prod-chk" value="${escapeHtml(p.sku_code)}" ${checkedSet.has(p.sku_code) ? 'checked' : ''} />
+        <span>${escapeHtml(p.name)} <small style="color:var(--text-muted)">(${escapeHtml(p.sku_code)})</small></span>
+      </label>`
+    )
+    .join('');
+
+  wrap.querySelectorAll('.promo-prod-chk').forEach((chk) => {
+    chk.addEventListener('change', () => {
+      state.promoSelectedSkus = state.promoSelectedSkus || new Set();
+      if (chk.checked) state.promoSelectedSkus.add(chk.value);
+      else state.promoSelectedSkus.delete(chk.value);
+    });
+  });
+}
+
+async function loadAdminPromos() {
+  const tbody = $('#admin-promos-tbody');
+  if (!tbody) return;
+  const res = await apiFetch('/api/admin/promos');
+  if (!res.data?.ok) return;
+  const promos = res.data.promos || [];
+  tbody.innerHTML = promos.length
+    ? promos
+        .map(
+          (pr) => `
+      <tr>
+        <td><code>${escapeHtml(pr.code)}</code></td>
+        <td><strong>${pr.discountType === 'percent' ? `${pr.discountValue}%` : formatRp(pr.discountValue)}</strong></td>
+        <td><small>${pr.productSkus?.length ? `${pr.productSkus.length} Produk (${escapeHtml(pr.productSkus.slice(0, 3).join(', '))}${pr.productSkus.length > 3 ? '...' : ''})` : 'Semua Produk'}</small></td>
+        <td>${Number(pr.usedCount || 0)} / ${pr.maxUses > 0 ? pr.maxUses : '∞'}</td>
+        <td><span class="status-tag ${pr.isActive ? 'sukses' : 'gagal'}">${pr.isActive ? 'Aktif' : 'Nonaktif'}</span></td>
+        <td>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-xs btn-toggle-promo" data-id="${escapeHtml(pr.id)}" data-active="${pr.isActive ? '1' : '0'}">${pr.isActive ? 'Nonaktifkan' : 'Aktifkan'}</button>
+            <button type="button" class="btn btn-ghost btn-xs btn-del-promo" data-id="${escapeHtml(pr.id)}">Hapus</button>
+          </div>
+        </td>
+      </tr>`
+        )
+        .join('')
+    : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">Belum ada kode promo.</td></tr>`;
+
+  tbody.querySelectorAll('.btn-toggle-promo').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const nextActive = btn.dataset.active !== '1';
+      await apiFetch(`/api/admin/promos/${encodeURIComponent(btn.dataset.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: nextActive }),
+      });
+      loadAdminPromos();
+    });
+  });
+  tbody.querySelectorAll('.btn-del-promo').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Hapus kode promo ini?')) return;
+      await apiFetch(`/api/admin/promos/${encodeURIComponent(btn.dataset.id)}`, {
+        method: 'DELETE',
+      });
+      loadAdminPromos();
+    });
+  });
 }
 
 function renderCustomGamesAdminList() {
@@ -1564,7 +1711,7 @@ function renderAdminProductsTable() {
   );
 
   if (list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:var(--text-muted)">Belum ada produk. Klik Sinkronisasi Pricelist Digiflazz atau Tambah Produk Manual.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--text-muted)">Belum ada produk. Klik Sinkronisasi Pricelist Digiflazz atau Tambah Produk Manual.</td></tr>`;
     return;
   }
 
@@ -1601,6 +1748,9 @@ function renderAdminProductsTable() {
             <input type="number" class="ep-sell" data-id="${escapeHtml(p.id)}" value="${Number(p.sell_price || 0)}" style="width:95px;font-size:0.82rem;font-weight:700;" />
           </td>
           <td>
+            <input type="number" class="ep-discount" data-id="${escapeHtml(p.id)}" value="${Number(p.discount_amount || 0)}" min="0" step="100" style="width:85px;font-size:0.8rem;" placeholder="0" />
+          </td>
+          <td>
             <input type="checkbox" class="ep-active" data-id="${escapeHtml(p.id)}" ${p.is_active ? 'checked' : ''} />
           </td>
           <td>
@@ -1630,6 +1780,7 @@ function renderAdminProductsTable() {
       const payload = {
         name: document.querySelector(`.ep-name[data-id="${id}"]`)?.value.trim(),
         sell_price: Number(document.querySelector(`.ep-sell[data-id="${id}"]`)?.value || 0),
+        discount_amount: Number(document.querySelector(`.ep-discount[data-id="${id}"]`)?.value || 0),
         image_url: document.querySelector(`.ep-img[data-id="${id}"]`)?.value.trim() || '',
         is_active: Boolean(document.querySelector(`.ep-active[data-id="${id}"]`)?.checked),
       };
@@ -2338,6 +2489,7 @@ async function handleBuyerLogin(e) {
     $('#admin-lock-screen').hidden = true;
     $('#admin-dashboard-content').hidden = false;
     showToast(rememberMe ? 'Login Admin berhasil (disimpan 30 hari)' : 'Login Admin berhasil');
+    loadConfigAndStore();
     loadAdminData();
     navigateRoute('/admin');
     return;
@@ -3064,10 +3216,139 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const btnOpenPay = $('#btn-open-pay-modal');
   if (btnOpenPay) btnOpenPay.addEventListener('click', openPaymentModal);
+
+  const btnApplyPromo = $('#btn-apply-promo');
+  if (btnApplyPromo) {
+    btnApplyPromo.addEventListener('click', async () => {
+      const p = state.selectedProduct;
+      if (!p) {
+        showToast('Pilih produk terlebih dahulu.', 'err');
+        return;
+      }
+      const code = ($('#order-promo-code')?.value || '').trim().toUpperCase();
+      if (!code) {
+        state.appliedPromo = null;
+        if ($('#promo-applied-hint')) $('#promo-applied-hint').style.display = 'none';
+        updateCheckoutSummary();
+        return;
+      }
+      const r = await apiFetch('/api/promo/validate', {
+        method: 'POST',
+        body: JSON.stringify({
+          code,
+          sku_code: p.buyer_sku_code,
+          price: p.sell_price,
+        }),
+      });
+      const hint = $('#promo-applied-hint');
+      if (r.data?.ok) {
+        state.appliedPromo = {
+          code: r.data.code,
+          sku: p.buyer_sku_code,
+          discountAmount: r.data.discountAmount,
+        };
+        if (hint) {
+          hint.style.display = 'block';
+          hint.style.color = '#34d399';
+          hint.textContent = `Kode ${r.data.code} diterapkan! Hemat ${formatRp(r.data.discountAmount)}.`;
+        }
+        showToast(`Kode promo ${r.data.code} aktif!`);
+      } else {
+        state.appliedPromo = null;
+        if (hint) {
+          hint.style.display = 'block';
+          hint.style.color = '#f87171';
+          hint.textContent = r.data?.error || 'Kode promo tidak valid.';
+        }
+        showToast(r.data?.error || 'Kode promo tidak valid', 'err');
+      }
+      updateCheckoutSummary();
+    });
+  }
+
+  const promoAllChk = $('#promo-all-products');
+  const promoChecklistEl = $('#promo-products-checklist');
+  if (promoAllChk && promoChecklistEl) {
+    promoAllChk.addEventListener('change', () => {
+      promoChecklistEl.hidden = promoAllChk.checked;
+      if (!promoAllChk.checked) renderPromoProductsChecklist();
+    });
+  }
+  const promoSearchEl = $('#promo-prod-search');
+  if (promoSearchEl) {
+    promoSearchEl.addEventListener('input', () => {
+      if (promoAllChk && promoAllChk.checked) {
+        promoAllChk.checked = false;
+        if (promoChecklistEl) promoChecklistEl.hidden = false;
+      }
+      renderPromoProductsChecklist();
+    });
+  }
+  const btnGenPromo = $('#btn-gen-promo-code');
+  if (btnGenPromo) {
+    btnGenPromo.addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'TOM-';
+      for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      if ($('#promo-code-input')) $('#promo-code-input').value = code;
+    });
+  }
+  const createPromoForm = $('#admin-create-promo-form');
+  if (createPromoForm) {
+    createPromoForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const useAll = Boolean($('#promo-all-products')?.checked);
+      const productSkus = useAll ? [] : Array.from(state.promoSelectedSkus || []);
+      if (!useAll && productSkus.length === 0) {
+        showToast('Ceklis minimal 1 produk atau pilih Semua Produk.', 'err');
+        return;
+      }
+      const res = await apiFetch('/api/admin/promos', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: ($('#promo-code-input')?.value || '').trim().toUpperCase(),
+          discountType: $('#promo-type')?.value || 'percent',
+          discountValue: Number($('#promo-value')?.value || 0),
+          maxUses: Number($('#promo-max-uses')?.value || 0),
+          productSkus,
+        }),
+      });
+      if (res.data?.ok) {
+        showToast(`Kode promo ${res.data.promo.code} berhasil dibuat!`);
+        createPromoForm.reset();
+        state.promoSelectedSkus = new Set();
+        if (promoAllChk) promoAllChk.checked = true;
+        if (promoChecklistEl) promoChecklistEl.hidden = true;
+        loadAdminPromos();
+      } else {
+        showToast(res.data?.error || 'Gagal membuat kode promo', 'err');
+      }
+    });
+  }
   const btnClosePay = $('#btn-close-pay-modal');
   if (btnClosePay) {
     btnClosePay.addEventListener('click', () => {
       $('#payment-modal').hidden = true;
+    });
+  }
+
+  const payToggleForm = $('#admin-payments-toggle-form');
+  if (payToggleForm) {
+    payToggleForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const disabledPayments = Array.from($$('.adm-pay-toggle'))
+        .filter((chk) => !chk.checked)
+        .map((chk) => chk.value.toUpperCase());
+      const res = await apiFetch('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ disabledPayments }),
+      });
+      if (res.data?.ok) {
+        showToast('Pengaturan metode pembayaran disimpan!');
+        await loadConfigAndStore();
+      } else {
+        showToast(res.data?.error || 'Gagal menyimpan metode pembayaran', 'err');
+      }
     });
   }
   const payModal = $('#payment-modal');

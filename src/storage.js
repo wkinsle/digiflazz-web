@@ -69,6 +69,17 @@ function mergeConfigWithEnv(saved = {}) {
     disabledGames: Array.isArray(saved.disabledGames)
       ? saved.disabledGames
       : defaults.disabledGames,
+    disabledPayments: Array.isArray(saved.membershipConfig?._disabledPayments)
+      ? saved.membershipConfig._disabledPayments
+      : [],
+    promoCodes: Array.isArray(saved.membershipConfig?._promoCodes)
+      ? saved.membershipConfig._promoCodes
+      : [],
+    productDiscounts:
+      saved.membershipConfig?._productDiscounts &&
+      typeof saved.membershipConfig._productDiscounts === 'object'
+        ? saved.membershipConfig._productDiscounts
+        : {},
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -98,6 +109,19 @@ async function saveConfig(partial) {
     ...current,
     ...partial,
   };
+  const nextMembershipCfg = {
+    ...(merged.membershipConfig || {}),
+    _disabledPayments: Array.isArray(merged.disabledPayments)
+      ? merged.disabledPayments
+      : [],
+    _promoCodes: Array.isArray(merged.promoCodes)
+      ? merged.promoCodes
+      : [],
+    _productDiscounts:
+      merged.productDiscounts && typeof merged.productDiscounts === 'object'
+        ? merged.productDiscounts
+        : {},
+  };
 
   const saved = await prisma.appConfig.upsert({
     where: { id: 'default' },
@@ -114,7 +138,7 @@ async function saveConfig(partial) {
       profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
-      membershipConfig: merged.membershipConfig || {},
+      membershipConfig: nextMembershipCfg,
       googleClientId: String(merged.googleClientId || '').trim(),
     },
     update: {
@@ -129,7 +153,7 @@ async function saveConfig(partial) {
       profitMarginValue: Number(merged.profitMarginValue ?? 15),
       gameCheckSkus: merged.gameCheckSkus || {},
       disabledGames: Array.isArray(merged.disabledGames) ? merged.disabledGames : [],
-      membershipConfig: merged.membershipConfig || {},
+      membershipConfig: nextMembershipCfg,
       googleClientId: String(merged.googleClientId || '').trim(),
     },
   });
@@ -1020,6 +1044,17 @@ async function getGameIdCache(gameId, customerNo) {
   });
 }
 
+async function getGameIdCacheBySku(skuUsed, customerNo) {
+  if (!skuUsed || !customerNo) return null;
+  return prisma.gameIdCache.findFirst({
+    where: {
+      skuUsed: String(skuUsed),
+      customerNo: String(customerNo),
+    },
+    orderBy: { updatedAt: 'desc' },
+  });
+}
+
 async function saveGameIdCache({
   gameId,
   customerNo,
@@ -1377,6 +1412,7 @@ module.exports = {
   getPricelistCache,
   setPricelistCache,
   getGameIdCache,
+  getGameIdCacheBySku,
   saveGameIdCache,
   PAYMENT_ACCOUNTS,
   expireStaleBuyerOrders,

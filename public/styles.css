@@ -2549,3 +2549,147 @@ input:focus, select:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* Promo Checklist & Discount Price Badges */
+.promo-checklist-box {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft);
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.promo-chk-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.prod-orig-price {
+  text-decoration: line-through;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  margin-right: 6px;
+}
+
+.admin-cost-pill {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+/* Comprehensive Mobile Responsiveness across All Routes */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .topbar-inner {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .nav-tabs {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 2px;
+  }
+
+  .nav-tab {
+    white-space: nowrap;
+  }
+
+  .status-cluster {
+    margin-left: auto;
+    gap: 8px;
+  }
+
+  .order-layout,
+  .settings-grid,
+  .form-row-3 {
+    grid-template-columns: 1fr !important;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toolbar select,
+  .toolbar input {
+    max-width: 100% !important;
+    width: 100%;
+  }
+
+  .panel {
+    padding: 14px;
+  }
+
+  .panel-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .inv-copy-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .bp-profile-banner {
+    flex-wrap: wrap;
+  }
+
+  .bp-tx-counters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .promo-checklist-box {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px;
+  }
+
+  .pay-dropdown-trigger {
+    padding: 10px 12px;
+  }
+
+  .pay-trigger-text strong {
+    font-size: 0.82rem;
+  }
+
+  .inv-summary-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
