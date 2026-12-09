@@ -3,6 +3,9 @@
   publish = "public"
   functions = "netlify/functions"
 
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "NEON_BRANCH,NEON_BRANCH_ID,NEON_FUNCTION_HOST_SUFFIX,DIGIFLAZZ_TESTING,IPAYMU_SANDBOX,PORT,ADMIN_USERNAME,GOOGLE_CLIENT_ID,TURNSTILE_SITE_KEY,ADMIN_WA_NUMBER,PUBLIC_SITE_URL"
+
 [functions]
   node_bundler = "esbuild"
   external_node_modules = ["@prisma/client", ".prisma/client"]
