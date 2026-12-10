@@ -1265,7 +1265,10 @@ async function createCustomGame({
   helperText = '',
   idLabel,
   serverLabel = '',
+  extraLabel = '',
   thumbnail = '',
+  defaultCheckSku = '',
+  customerNoFormat = '',
 }) {
   const cleanId = String(id || '')
     .trim()
@@ -1275,19 +1278,27 @@ async function createCustomGame({
   if (!cleanId) throw new Error('ID Game tidak valid');
 
   const isViaLogin = inputMode === 'via_login';
+  const cleanMode = isViaLogin ? 'via_login' : 'id_server';
+  const cleanCheckSku = String(defaultCheckSku || '').trim();
+  const cleanFmt = String(customerNoFormat || (serverLabel ? 'concat' : 'id_only')).trim();
+  const cleanExtra = String(extraLabel || '').trim();
   const inputFields = {
     isCustomGame: true,
     isManualGame: true,
-    inputMode: isViaLogin ? 'via_login' : 'id_server',
+    inputMode: cleanMode,
     shortName: String(shortName || name).trim(),
     publisher: String(publisher || 'Non-Digiflazz').trim(),
     category: String(category || 'Lainnya').trim(),
-    badge: isViaLogin ? 'Via Login' : 'Manual',
+    badge: isViaLogin ? 'Via Login' : cleanCheckSku ? 'Cek ID' : 'Manual',
     needsServer: !isViaLogin && Boolean(serverLabel),
     needsPassword: isViaLogin,
+    needsExtra: Boolean(cleanExtra),
     idLabel: String(idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID')).trim(),
     serverLabel: String(serverLabel || '').trim(),
+    extraLabel: cleanExtra,
     helperText: String(helperText || '').trim(),
+    defaultCheckSku: cleanCheckSku,
+    customerNoFormat: cleanFmt,
   };
 
   return prisma.game.create({

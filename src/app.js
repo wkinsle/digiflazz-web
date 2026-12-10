@@ -215,7 +215,7 @@ function extractNicknameFromDigiflazz(data) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    version: '1.1',
+    version: '1.2',
     runtime: IS_SERVERLESS ? 'netlify-functions' : 'localhost-express',
     timestamp: new Date().toISOString(),
   });
@@ -2032,14 +2032,17 @@ function getAllGamesMerged(dbGames = []) {
         inputMode: f.inputMode || 'via_login',
         needsServer: Boolean(f.needsServer),
         needsPassword: Boolean(f.needsPassword),
+        needsExtra: Boolean(f.needsExtra),
         serverType: f.needsServer ? 'input' : 'none',
         idLabel: f.idLabel || 'Email / Akun Login',
         serverLabel: f.serverLabel || '',
+        extraLabel: f.extraLabel || '',
         idPlaceholder: f.inputMode === 'via_login' ? 'contoh@gmail.com' : 'Masukkan User ID',
-        serverPlaceholder: f.needsServer ? 'Masukkan Server / Zone ID' : '',
+        serverPlaceholder: f.needsServer ? `Masukkan ${f.serverLabel || 'Server / Zone ID'}` : '',
+        extraPlaceholder: f.extraLabel ? `Masukkan ${f.extraLabel}` : '',
         helperText: f.helperText || '',
-        customerNoFormat: f.needsServer ? 'concat' : 'id_only',
-        defaultCheckSku: '',
+        customerNoFormat: f.customerNoFormat || (f.needsServer ? 'concat' : 'id_only'),
+        defaultCheckSku: f.defaultCheckSku || '',
       };
     });
   return [...GAMES_CATALOG, ...customGames];
@@ -2271,7 +2274,8 @@ app.post('/api/game/check-id', async (req, res) => {
     const { gameId, userId, zoneId, checkSkuCode, formatOverride, testing } =
       req.body || {};
 
-    const game = GAMES_CATALOG.find((g) => g.id === gameId);
+    const allGames = getAllGamesMerged(await listGames());
+    const game = allGames.find((g) => g.id === gameId);
     if (!game) {
       return res.status(400).json({
         ok: false,
@@ -2629,23 +2633,38 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
+    const extraInput = String(req.body?.extraInput || '').trim();
+    if (game?.needsExtra && !extraInput) {
+      return res.status(400).json({
+        ok: false,
+        error: `${game.extraLabel || 'Info Tambahan'} wajib diisi.`,
+      });
+    }
+
     const savedGameCfg = game ? cfg.gameCheckSkus?.[game.id] || {} : {};
     const fmt =
       savedGameCfg.format || (game ? game.customerNoFormat : 'id_only');
-    const customerNo = isViaLogin
+    const baseCustomerNo = isViaLogin
       ? maskEmailForDisplay(loginEmail)
       : customerNoOverride
         ? String(customerNoOverride).trim()
         : formatCustomerNo(fmt, userId, zoneId);
+    const customerNo =
+      extraInput && (isViaLogin || game?.isManualGame)
+        ? `${baseCustomerNo} | ${extraInput}`
+        : baseCustomerNo;
 
     const encryptedRaw = isViaLogin
       ? {
           loginVault: encryptLoginVault({
             email: loginEmail,
             password: loginPassword,
+            ...(extraInput ? { extra: extraInput } : {}),
           }),
         }
-      : undefined;
+      : extraInput
+        ? { extraInput }
+        : undefined;
 
     if (!customerNo) {
       return res.status(400).json({
@@ -3312,6 +3331,25 @@ app.post('/api/transaction/status', async (req, res) => {
       });
     }
 
+    const paySt = String(tx.payment_status || '').toUpperCase();
+    const flowSt = String(tx.flow_status || '').toUpperCase();
+    if (
+      paySt !== 'PAID' ||
+      ['PENDING_PAYMENT', 'PENDING_VERIFY', 'EXPIRED', 'REJECTED'].includes(flowSt)
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Transaksi belum dibayar atau belum terverifikasi. Tidak bisa cek status ke Digiflazz.',
+      });
+    }
+
+    if (flowSt === 'PAID' || flowSt === 'REFUNDED') {
+      return res.json({
+        ok: true,
+        transaction: isAdmin ? tx : sanitizeTxForBuyer(tx),
+      });
+    }
+
     const dbProd = await findProductBySku(tx.buyer_sku_code);
     const isManualOrder =
       dbProd?.provider_type === 'MANUAL' ||
@@ -3332,9 +3370,10 @@ app.post('/api/transaction/status', async (req, res) => {
       });
     }
 
+    const txApiKey = tx.testing && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
     const upstream = await createTransaction({
       username,
-      apiKey,
+      apiKey: txApiKey,
       buyer_sku_code: tx.buyer_sku_code,
       customer_no: tx.customer_no,
       ref_id: tx.ref_id,
@@ -3388,8 +3427,20 @@ app.post('/api/transaction/status', async (req, res) => {
 // --- Admin: Tambah / Hapus Kategori Game Non-Digiflazz & Kelola Kredensial Via Login ---
 app.post('/api/admin/games', requireAdminToken, async (req, res) => {
   try {
-    const { name, shortName, publisher, category, inputMode, helperText, idLabel, serverLabel, thumbnail } =
-      req.body || {};
+    const {
+      name,
+      shortName,
+      publisher,
+      category,
+      inputMode,
+      helperText,
+      idLabel,
+      serverLabel,
+      extraLabel,
+      thumbnail,
+      defaultCheckSku,
+      customerNoFormat,
+    } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ ok: false, error: 'Nama game wajib diisi.' });
     }
@@ -3408,7 +3459,10 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
       helperText,
       idLabel,
       serverLabel,
+      extraLabel,
       thumbnail,
+      defaultCheckSku,
+      customerNoFormat,
     });
     return res.status(201).json({ ok: true, game });
   } catch (err) {
