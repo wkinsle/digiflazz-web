@@ -133,6 +133,10 @@ function switchAdminTab(tabName) {
   const titleEl = $('#admin-active-title');
   if (titleEl && activeLabel) titleEl.textContent = activeLabel;
   $('#admin-sidebar')?.classList.remove('open');
+  if (state.adminUnlocked && (tabName === 'transactions' || tabName === 'buyers')) {
+    loadAdminTransactions();
+    if (tabName === 'buyers') loadAdminBuyers();
+  }
 }
 
 function showAuthMode(mode = 'login') {
@@ -2209,6 +2213,8 @@ async function loadAdminTransactions() {
   const res = await apiFetch('/api/transactions');
   if (!res.data?.ok) return;
   const list = res.data.data || [];
+  state.transactions = list;
+  renderAdminManualOrders();
 
   let successCount = 0;
   let revenue = 0;
@@ -2248,7 +2254,7 @@ async function loadAdminTransactions() {
           <div class="btn-group">
             ${tx.payment_status === 'PAID' && ['PROCESSING', 'SUCCESS', 'FAILED'].includes(String(tx.flow_status || '').toUpperCase()) ? `<button type="button" class="btn btn-secondary btn-xs btn-admin-cek-tx" data-ref="${escapeHtml(tx.ref_id)}">Cek Status</button>` : `<span class="muted" style="font-size:0.75rem;">Belum Lunas</span>`}
             ${tx.hasLoginVault ? `<button type="button" class="btn btn-primary btn-xs btn-view-vault" data-ref="${escapeHtml(tx.ref_id)}">🔐 Akun</button>` : ''}
-            ${tx.flow_status === 'PROCESSING' && (tx.hasLoginVault || String(tx.status).toLowerCase().includes('manual')) ? `<button type="button" class="btn btn-primary btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="success">✅ Sukses</button><button type="button" class="btn btn-ghost btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="fail">❌ Batal</button>` : ''}
+            ${['PROCESSING', 'PAID'].includes(String(tx.flow_status || '').toUpperCase()) && (tx.isManualOrder || tx.hasLoginVault || String(tx.status).toLowerCase().includes('manual')) ? `<button type="button" class="btn btn-primary btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="success">✅ Sukses</button><button type="button" class="btn btn-ghost btn-xs btn-manual-complete" data-ref="${escapeHtml(tx.ref_id)}" data-act="fail">❌ Batal</button>` : ''}
           </div>
         </td>
       </tr>
@@ -2881,9 +2887,9 @@ async function renderAdminManualOrders() {
         </td>
         <td>
           ${
-            t.flow_status === 'PAYMENT_UPLOADED'
+            ['PAYMENT_UPLOADED', 'PENDING_PAYMENT'].includes(t.flow_status)
               ? `<div style="display:flex;flex-direction:column;gap:4px;">
-                  <input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi Bank" style="padding:4px 8px;font-size:0.78rem;" />
+                  <input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi (opsional)" style="padding:4px 8px;font-size:0.78rem;" />
                   <div class="btn-group">
                     <button type="button" class="btn btn-primary btn-xs btn-confirm-manual" data-ref="${escapeHtml(t.ref_id)}">Konfirmasi &amp; Proses</button>
                     <button type="button" class="btn btn-ghost btn-xs btn-reject-manual" data-ref="${escapeHtml(t.ref_id)}">Tolak</button>
@@ -2903,24 +2909,36 @@ async function renderAdminManualOrders() {
 
   $$('.btn-view-proof').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(btn.dataset.ref)}/proof`);
+      const refId = btn.dataset.ref;
+      const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/proof`);
       if (r.data?.ok && r.data.proofData) {
-        const w = window.open('');
-        if (w) w.document.write(`<img src="${r.data.proofData}" style="max-width:100%;" />`);
+        const modal = $('#proof-preview-modal');
+        const img = $('#proof-preview-img');
+        const title = $('#proof-preview-title');
+        if (img) img.src = r.data.proofData;
+        if (title) title.textContent = `Bukti Transfer — ${refId}`;
+        if (modal) modal.hidden = false;
       } else {
         showToast(r.data?.error || 'Gagal memuat bukti', 'err');
       }
     });
   });
 
+  const proofModal = $('#proof-preview-modal');
+  const closeProofModal = () => {
+    if (proofModal) proofModal.hidden = true;
+    if ($('#proof-preview-img')) $('#proof-preview-img').src = '';
+  };
+  $('#btn-close-proof-modal')?.addEventListener('click', closeProofModal);
+  $('#btn-proof-modal-done')?.addEventListener('click', closeProofModal);
+  proofModal?.addEventListener('click', (e) => {
+    if (e.target === proofModal) closeProofModal();
+  });
+
   $$('.btn-confirm-manual').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const refId = btn.dataset.ref;
-      const mutasi = document.querySelector(`.mutasi-input[data-ref="${refId}"]`)?.value.trim();
-      if (!mutasi) {
-        showToast('Isi nomor referensi mutasi bank terlebih dahulu!', 'err');
-        return;
-      }
+      const mutasi = document.querySelector(`.mutasi-input[data-ref="${refId}"]`)?.value.trim() || `ADMIN-ACC-${Date.now()}`;
       btn.disabled = true;
       const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/confirm`, {
         method: 'POST',

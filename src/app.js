@@ -215,7 +215,7 @@ function extractNicknameFromDigiflazz(data) {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    version: '1.2',
+    version: '1.3',
     runtime: IS_SERVERLESS ? 'netlify-functions' : 'localhost-express',
     timestamp: new Date().toISOString(),
   });
@@ -1800,6 +1800,89 @@ app.post('/api/saldo', requireAdminToken, async (req, res) => {
 const AUTO_SYNC_COOLDOWN_MS = 2 * 60 * 1000; // 2 menit cooldown agar tidak kena rate-limit Digiflazz
 let prepaidAutoSyncPromise = null;
 
+async function autoRegisterUnmatchedDigiflazzGames(prepaidList = [], existingDbGames = []) {
+  const existingIds = new Set((existingDbGames || []).map((g) => g.id));
+  const existingBrandKeys = new Set();
+  for (const g of GAMES_CATALOG) {
+    for (const kw of g.brandKeywords || []) existingBrandKeys.add(String(kw).toUpperCase());
+  }
+  for (const dg of existingDbGames || []) {
+    for (const kw of dg.input_fields?.brandKeywords || []) existingBrandKeys.add(String(kw).toUpperCase());
+  }
+
+  const brandSamples = new Map();
+  for (const item of prepaidList || []) {
+    if (isCheckNicknameProduct(item)) continue;
+    const rawBrand = String(item.brand || '').trim();
+    if (!rawBrand) continue;
+    const upper = rawBrand.toUpperCase();
+    if (existingBrandKeys.has(upper)) continue;
+    if (GAMES_CATALOG.some((g) => matchProductToGame(item, g))) continue;
+    if (!brandSamples.has(upper)) {
+      brandSamples.set(upper, { rawBrand, category: String(item.category || '').trim() });
+    }
+  }
+
+  for (const [upper, info] of brandSamples.entries()) {
+    const slug = upper.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (!slug) continue;
+    const gameId = `df-${slug}`;
+    if (existingIds.has(gameId)) continue;
+    const title = info.rawBrand
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    await prisma.game.upsert({
+      where: { id: gameId },
+      create: {
+        id: gameId,
+        name: title,
+        slug: gameId,
+        thumbnail: '',
+        is_active: true,
+        input_fields: {
+          isAutoDigiflazzGame: true,
+          isManualGame: false,
+          shortName: title,
+          publisher: title,
+          category: 'Voucher & Lainnya',
+          badge: 'Baru',
+          brandKeywords: [upper],
+          needsServer: false,
+          needsPassword: false,
+          idLabel: 'User ID / Nomor Tujuan',
+          customerNoFormat: 'id_only',
+        },
+      },
+      update: {},
+    });
+    existingIds.add(gameId);
+  }
+}
+
+async function syncPrepaidWithCatalogAndDb(prepaidList = [], cfg) {
+  await syncGamesCatalog(GAMES_CATALOG, cfg.disabledGames);
+  const existingDbGames = await listGames();
+  await autoRegisterUnmatchedDigiflazzGames(prepaidList, existingDbGames);
+  const allGames = getAllGamesMerged(await listGames());
+
+  const mappedProducts = [];
+  for (const item of prepaidList) {
+    if (isCheckNicknameProduct(item)) continue;
+    const matchedGame = allGames.find((g) => matchProductToGame(item, g));
+    if (!matchedGame) continue;
+    const basePrice = Number(item.price || 0);
+    mappedProducts.push({
+      game_id: matchedGame.id,
+      sku_code: String(item.buyer_sku_code || '').trim(),
+      name: String(item.product_name || item.buyer_sku_code || '').trim(),
+      base_price: basePrice,
+      sell_price: calculateSellingPrice(basePrice, cfg),
+      is_active: Boolean(item.buyer_product_status && item.seller_product_status),
+    });
+  }
+  await syncProductsToDb(mappedProducts);
+}
+
 async function syncPrepaidPricelistFromDigiflazz({ username, apiKey, cfg, filters = {} }) {
   const upstream = await fetchPriceList({
     username,
@@ -1838,24 +1921,7 @@ async function syncPrepaidPricelistFromDigiflazz({ username, apiKey, cfg, filter
   };
 
   await setPricelistCache('prepaid', { data: upstream.json.data, meta });
-  await syncGamesCatalog(GAMES_CATALOG, cfg.disabledGames);
-
-  const mappedProducts = [];
-  for (const item of upstream.json.data) {
-    if (isCheckNicknameProduct(item)) continue;
-    const matchedGame = GAMES_CATALOG.find((g) => matchProductToGame(item, g));
-    if (!matchedGame) continue;
-    const basePrice = Number(item.price || 0);
-    mappedProducts.push({
-      game_id: matchedGame.id,
-      sku_code: String(item.buyer_sku_code || '').trim(),
-      name: String(item.product_name || item.buyer_sku_code || '').trim(),
-      base_price: basePrice,
-      sell_price: calculateSellingPrice(basePrice, cfg),
-      is_active: Boolean(item.buyer_product_status && item.seller_product_status),
-    });
-  }
-  await syncProductsToDb(mappedProducts);
+  await syncPrepaidWithCatalogAndDb(upstream.json.data, cfg);
 
   return { data: upstream.json.data, meta };
 }
@@ -1993,6 +2059,9 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
     };
 
     await setPricelistCache(cmd, { data: upstream.json.data, meta });
+    if (cmd === 'prepaid') {
+      await syncPrepaidWithCatalogAndDb(upstream.json.data, cfg);
+    }
 
     return res.json({
       ok: true,
@@ -2013,23 +2082,29 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
 function getAllGamesMerged(dbGames = []) {
   const catalogIds = new Set(GAMES_CATALOG.map((g) => g.id));
   const customGames = (dbGames || [])
-    .filter((dg) => !catalogIds.has(dg.id) && dg.input_fields?.isCustomGame)
+    .filter(
+      (dg) =>
+        !catalogIds.has(dg.id) &&
+        (dg.input_fields?.isCustomGame || dg.input_fields?.isAutoDigiflazzGame)
+    )
     .map((dg) => {
       const f = dg.input_fields || {};
+      const isAutoDf = Boolean(f.isAutoDigiflazzGame);
       return {
         id: dg.id,
         name: dg.name,
         shortName: f.shortName || dg.name,
-        publisher: f.publisher || 'Non-Digiflazz',
-        category: f.category || 'Lainnya',
-        badge: f.badge || (f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
-        accent: '#8b5cf6',
+        publisher: f.publisher || (isAutoDf ? dg.name : 'Non-Digiflazz'),
+        category: f.category || (isAutoDf ? 'Voucher & Lainnya' : 'Lainnya'),
+        badge: f.badge || (isAutoDf ? 'Baru' : f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
+        accent: isAutoDf ? '#14b8a6' : '#8b5cf6',
         icon: (f.shortName || dg.name || 'GM').slice(0, 3).toUpperCase(),
         thumbnail: dg.thumbnail || '',
-        brandKeywords: [],
-        isCustomGame: true,
-        isManualGame: true,
-        inputMode: f.inputMode || 'via_login',
+        brandKeywords: Array.isArray(f.brandKeywords) ? f.brandKeywords : [],
+        isCustomGame: Boolean(f.isCustomGame),
+        isAutoDigiflazzGame: isAutoDf,
+        isManualGame: isAutoDf ? false : true,
+        inputMode: f.inputMode || (isAutoDf ? 'id_server' : 'via_login'),
         needsServer: Boolean(f.needsServer),
         needsPassword: Boolean(f.needsPassword),
         needsExtra: Boolean(f.needsExtra),
@@ -3562,10 +3637,12 @@ app.post('/api/admin/orders/:refId/complete', requireAdminToken, async (req, res
 // --- Daftar Semua Transaksi (Admin Only!) ---
 app.get('/api/transactions', requireAdminToken, async (req, res) => {
   const refId = req.query.ref_id ? String(req.query.ref_id).trim() : '';
-  const [cfg, initialList] = await Promise.all([
+  const [cfg, initialList, manualProds] = await Promise.all([
     getConfig(),
     listTransactions({ refId: refId || undefined }),
+    prisma.product.findMany({ where: { provider_type: 'MANUAL' }, select: { sku_code: true } }),
   ]);
+  const manualSkuSet = new Set((manualProds || []).map((p) => p.sku_code));
   let list = initialList;
   if (!refId) {
     const didSync = await syncPendingPaidTransactions(initialList, cfg);
@@ -3576,6 +3653,11 @@ app.get('/api/transactions', requireAdminToken, async (req, res) => {
   const safeList = list.map((t) => ({
     ...t,
     hasLoginVault: Boolean(t.raw?.loginVault),
+    isManualOrder: Boolean(
+      manualSkuSet.has(t.buyer_sku_code) ||
+        t.raw?.loginVault ||
+        String(t.status || '').toLowerCase().includes('manual')
+    ),
     raw: undefined,
   }));
   return res.json({ ok: true, data: safeList });
