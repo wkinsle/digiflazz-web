@@ -594,6 +594,7 @@ function renderFlashSaleSection() {
   const track = $('#flash-sale-track');
   if (!sec || !track) return;
 
+  const lang = localStorage.getItem('tomsky_lang') === 'en' ? 'en' : 'id';
   const fsCfg = state.config?.flashSaleConfig;
   if (!fsCfg || !fsCfg.enabled || !Array.isArray(fsCfg.items) || fsCfg.items.length === 0) {
     sec.hidden = true;
