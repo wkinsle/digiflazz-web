@@ -3998,17 +3998,30 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('#webhook-endpoint-url').textContent = `${window.location.origin}/webhook/digiflazz`;
 
+  const NAV_ROUTE_MAP = {
+    buyer: '/',
+    pricelist: '/daftar-harga',
+    tracker: '/tracker',
+    admin: '/admin',
+  };
   $$('.nav-tab').forEach((btn) =>
-    btn.addEventListener('click', () => switchView(btn.dataset.view))
+    btn.addEventListener('click', () => {
+      const view = btn.dataset.view;
+      if (view === 'buyer') {
+        if ($('#buyer-catalog-view')) $('#buyer-catalog-view').hidden = false;
+        if ($('#buyer-order-view')) $('#buyer-order-view').hidden = true;
+      }
+      navigateRoute(NAV_ROUTE_MAP[view] || '/');
+    })
   );
 
   $('#brand-home').addEventListener('click', () => {
-    switchView('buyer');
-    $('#buyer-catalog-view').hidden = false;
-    $('#buyer-order-view').hidden = true;
+    if ($('#buyer-catalog-view')) $('#buyer-catalog-view').hidden = false;
+    if ($('#buyer-order-view')) $('#buyer-order-view').hidden = true;
+    navigateRoute('/');
   });
 
-  $('#btn-buyer-goto-admin').addEventListener('click', () => switchView('admin'));
+  $('#btn-buyer-goto-admin').addEventListener('click', () => navigateRoute('/admin'));
   const btnAuthMenu = $('#btn-auth-menu');
   const authDropdown = $('#auth-dropdown');
   if (btnAuthMenu && authDropdown) {
@@ -4088,14 +4101,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (userDropdown) userDropdown.hidden = true;
     state.buyer = null;
     state.adminUnlocked = false;
+    state.adminProducts = [];
+    state.transactions = [];
     saveBuyerSession('');
     saveAdminSession('');
-    $('#admin-lock-screen').hidden = false;
-    $('#admin-dashboard-content').hidden = true;
+    if ($('#admin-lock-screen')) $('#admin-lock-screen').hidden = false;
+    if ($('#admin-dashboard-content')) $('#admin-dashboard-content').hidden = true;
+    if ($('#buyer-catalog-view')) $('#buyer-catalog-view').hidden = false;
+    if ($('#buyer-order-view')) $('#buyer-order-view').hidden = true;
     updateBuyerUI();
-    loadConfigAndStore();
     navigateRoute('/');
     showToast('Berhasil logout.');
+    loadConfigAndStore();
   };
 
   const ddLogout = $('#dd-btn-logout');
@@ -4104,7 +4121,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const btnHeroLogin = $('#btn-hero-login');
   if (btnHeroLogin) btnHeroLogin.addEventListener('click', () => navigateRoute('/login'));
-  $('#btn-empty-goto-admin').addEventListener('click', () => switchView('admin'));
+  $('#btn-empty-goto-admin').addEventListener('click', () => navigateRoute('/admin'));
 
   $('#buyer-search-input').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
