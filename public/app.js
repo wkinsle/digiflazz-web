@@ -3155,6 +3155,28 @@ async function renderAdminManualOrders() {
     badge.hidden = waitingCount === 0;
     badge.textContent = String(waitingCount);
   }
+  const defaultFollowNicks = [
+    'Bingkong',
+    'Quenitoj',
+    'Scared',
+    'Aerichandesu',
+    'Valter',
+    'Van',
+    'WOOLWICH',
+    'いちご',
+    'biistillearning',
+  ];
+  let savedCustomNicks = [];
+  try {
+    const raw = JSON.parse(localStorage.getItem('tomsky_custom_follow_nicks') || '[]');
+    if (Array.isArray(raw)) savedCustomNicks = raw;
+  } catch {}
+  const allFollowNicks = [...new Set([...defaultFollowNicks, ...savedCustomNicks])];
+  const followNickOptionsHtml =
+    '<option value="">-- Pilih Akun Follow (Gift Skin) --</option>' +
+    allFollowNicks.map((n) => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('') +
+    '<option value="__CUSTOM__">+ Tambah Nickname Lain...</option>';
+
   tbody.innerHTML = list.length
     ? list
         .map(
@@ -3178,7 +3200,10 @@ async function renderAdminManualOrders() {
             ['PAYMENT_UPLOADED', 'PENDING_PAYMENT', 'PAID'].includes(t.flow_status)
               ? `<div style="display:flex;flex-direction:column;gap:4px;">
                   ${t.flow_status !== 'PAID' ? `<input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi (opsional)" style="padding:4px 8px;font-size:0.78rem;" />` : ''}
-                  ${!t.hasLoginVault ? `<input type="text" class="follow-nick-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="Nickname follow kembali (Gift Skin)" style="padding:4px 8px;font-size:0.78rem;" />` : ''}
+                  ${!t.hasLoginVault ? `
+                    <select class="follow-nick-select" data-ref="${escapeHtml(t.ref_id)}" style="padding:4px 8px;font-size:0.78rem;">${followNickOptionsHtml}</select>
+                    <input type="text" class="follow-nick-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="Ketik nickname lain..." style="padding:4px 8px;font-size:0.78rem;" hidden />
+                  ` : ''}
                   <div class="btn-group">
                     <button type="button" class="btn btn-primary btn-xs btn-confirm-manual" data-ref="${escapeHtml(t.ref_id)}">${t.flow_status === 'PAID' ? 'Proses &amp; Kirim WA' : 'Konfirmasi &amp; Proses'}</button>
                     ${t.flow_status !== 'PAID' ? `<button type="button" class="btn btn-ghost btn-xs btn-reject-manual" data-ref="${escapeHtml(t.ref_id)}">Tolak</button>` : ''}
@@ -3224,11 +3249,31 @@ async function renderAdminManualOrders() {
     if (e.target === proofModal) closeProofModal();
   });
 
+  $$('.follow-nick-select').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const inp = document.querySelector(`.follow-nick-input[data-ref="${sel.dataset.ref}"]`);
+      if (!inp) return;
+      const isCustom = sel.value === '__CUSTOM__';
+      inp.hidden = !isCustom;
+      if (isCustom) inp.focus();
+      else inp.value = '';
+    });
+  });
+
   $$('.btn-confirm-manual').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const refId = btn.dataset.ref;
       const mutasi = document.querySelector(`.mutasi-input[data-ref="${refId}"]`)?.value.trim() || `ADMIN-ACC-${Date.now()}`;
-      const followNickname = document.querySelector(`.follow-nick-input[data-ref="${refId}"]`)?.value.trim() || '';
+      const selNick = document.querySelector(`.follow-nick-select[data-ref="${refId}"]`)?.value || '';
+      const customNick = document.querySelector(`.follow-nick-input[data-ref="${refId}"]`)?.value.trim() || '';
+      const followNickname = selNick === '__CUSTOM__' ? customNick : selNick || customNick;
+      if (selNick === '__CUSTOM__' && customNick) {
+        try {
+          const prev = JSON.parse(localStorage.getItem('tomsky_custom_follow_nicks') || '[]');
+          const next = [...new Set([...(Array.isArray(prev) ? prev : []), customNick])];
+          localStorage.setItem('tomsky_custom_follow_nicks', JSON.stringify(next));
+        } catch {}
+      }
       btn.disabled = true;
       const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/confirm`, {
         method: 'POST',
