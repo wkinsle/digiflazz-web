@@ -80,6 +80,11 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig._productDiscounts === 'object'
         ? saved.membershipConfig._productDiscounts
         : {},
+    flashSaleConfig:
+      saved.membershipConfig?._flashSaleConfig &&
+      typeof saved.membershipConfig._flashSaleConfig === 'object'
+        ? saved.membershipConfig._flashSaleConfig
+        : { enabled: false, endsAt: '', items: [] },
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -121,6 +126,10 @@ async function saveConfig(partial) {
       merged.productDiscounts && typeof merged.productDiscounts === 'object'
         ? merged.productDiscounts
         : {},
+    _flashSaleConfig:
+      merged.flashSaleConfig && typeof merged.flashSaleConfig === 'object'
+        ? merged.flashSaleConfig
+        : { enabled: false, endsAt: '', items: [] },
   };
 
   const saved = await prisma.appConfig.upsert({
@@ -421,6 +430,39 @@ function htmlAlertToWhatsApp(text) {
     .trim();
 }
 
+function normalizeWhatsAppTarget(phone) {
+  let digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) digits = `62${digits.slice(1)}`;
+  else if (digits.startsWith('8')) digits = `62${digits}`;
+  return digits;
+}
+
+async function sendFonnteBuyerMessage(phone, message) {
+  try {
+    const token = String(process.env.FONNTE_TOKEN || '').trim();
+    const target = normalizeWhatsAppTarget(phone);
+    if (!token || !target) return { ok: false, skipped: true };
+
+    const body = new URLSearchParams();
+    body.set('target', target);
+    body.set('message', String(message || '').trim());
+
+    const res = await fetch('https://api.fonnte.com/send', {
+      method: 'POST',
+      headers: {
+        Authorization: token,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    });
+    const json = await res.json().catch(() => ({}));
+    return { ok: res.ok && json?.status !== false, status: res.status, target, detail: json };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 async function sendFonnteAdminAlert(text) {
   try {
     const token = String(process.env.FONNTE_TOKEN || '').trim();
@@ -474,6 +516,15 @@ async function sendTelegramAlert(text) {
 // --- Games & Products ---
 async function syncGamesCatalog(gamesCatalog = [], disabledGames = []) {
   const disabledSet = new Set(Array.isArray(disabledGames) ? disabledGames : []);
+  const existingRows = await prisma.game.findMany({
+    where: { id: { in: gamesCatalog.map((g) => g.id) } },
+    select: { id: true, input_fields: true },
+  });
+  const adminEditedSet = new Set(
+    existingRows
+      .filter((r) => r.input_fields && r.input_fields.adminEdited)
+      .map((r) => r.id)
+  );
   const ops = gamesCatalog.map((g) =>
     prisma.game.upsert({
       where: { id: g.id },
@@ -495,22 +546,24 @@ async function syncGamesCatalog(gamesCatalog = [], disabledGames = []) {
         },
         is_active: !disabledSet.has(g.id),
       },
-      update: {
-        name: g.name,
-        slug: g.id,
-        input_fields: {
-          needsServer: Boolean(g.needsServer),
-          serverType: g.serverType || 'none',
-          idLabel: g.idLabel || 'User ID',
-          serverLabel: g.serverLabel || '',
-          idPlaceholder: g.idPlaceholder || '',
-          serverPlaceholder: g.serverPlaceholder || '',
-          helperText: g.helperText || '',
-          customerNoFormat: g.customerNoFormat || 'id_only',
-          serverOptions: g.serverOptions || null,
-        },
-        is_active: !disabledSet.has(g.id),
-      },
+      update: adminEditedSet.has(g.id)
+        ? { is_active: !disabledSet.has(g.id) }
+        : {
+            name: g.name,
+            slug: g.id,
+            input_fields: {
+              needsServer: Boolean(g.needsServer),
+              serverType: g.serverType || 'none',
+              idLabel: g.idLabel || 'User ID',
+              serverLabel: g.serverLabel || '',
+              idPlaceholder: g.idPlaceholder || '',
+              serverPlaceholder: g.serverPlaceholder || '',
+              helperText: g.helperText || '',
+              customerNoFormat: g.customerNoFormat || 'id_only',
+              serverOptions: g.serverOptions || null,
+            },
+            is_active: !disabledSet.has(g.id),
+          },
     })
   );
   if (ops.length > 0) {
@@ -1313,6 +1366,58 @@ async function createCustomGame({
   });
 }
 
+async function updateCustomGame(id, patch = {}) {
+  const existing = await prisma.game.findUnique({ where: { id } });
+  if (!existing) return { error: 'NOT_FOUND' };
+  const prev = existing.input_fields && typeof existing.input_fields === 'object' ? existing.input_fields : {};
+  const isViaLogin = (patch.inputMode || prev.inputMode) === 'via_login';
+  const cleanMode = isViaLogin ? 'via_login' : 'id_server';
+  const cleanName = patch.name !== undefined ? String(patch.name).trim() : existing.name;
+  const cleanServer = patch.serverLabel !== undefined ? String(patch.serverLabel).trim() : String(prev.serverLabel || '');
+  const cleanExtra = patch.extraLabel !== undefined ? String(patch.extraLabel).trim() : String(prev.extraLabel || '');
+  const cleanCheckSku = patch.defaultCheckSku !== undefined ? String(patch.defaultCheckSku).trim() : String(prev.defaultCheckSku || '');
+  const cleanFmt = patch.customerNoFormat !== undefined
+    ? String(patch.customerNoFormat).trim()
+    : String(prev.customerNoFormat || (cleanServer ? 'concat' : 'id_only'));
+
+  const nextInputFields = {
+    ...prev,
+    adminEdited: true,
+    inputMode: cleanMode,
+    shortName: String(patch.shortName || cleanName || prev.shortName || existing.name).trim(),
+    publisher: patch.publisher !== undefined ? String(patch.publisher || 'Non-Digiflazz').trim() : prev.publisher,
+    category: patch.category !== undefined ? String(patch.category || 'Lainnya').trim() : prev.category,
+    badge: prev.isAutoDigiflazzGame ? (prev.badge || 'Baru') : isViaLogin ? 'Via Login' : cleanCheckSku ? 'Cek ID' : 'Manual',
+    needsServer: !isViaLogin && Boolean(cleanServer),
+    needsPassword: isViaLogin,
+    needsExtra: Boolean(cleanExtra),
+    idLabel: patch.idLabel !== undefined
+      ? String(patch.idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID')).trim()
+      : prev.idLabel,
+    serverLabel: cleanServer,
+    extraLabel: cleanExtra,
+    helperText: patch.helperText !== undefined ? String(patch.helperText).trim() : String(prev.helperText || ''),
+    defaultCheckSku: cleanCheckSku,
+    customerNoFormat: cleanFmt,
+  };
+
+  const nextThumb =
+    patch.thumbnail !== undefined
+      ? String(patch.thumbnail || '').trim() || null
+      : existing.thumbnail;
+
+  const game = await prisma.game.update({
+    where: { id },
+    data: {
+      name: cleanName || existing.name,
+      thumbnail: nextThumb,
+      input_fields: nextInputFields,
+      ...(typeof patch.is_active === 'boolean' ? { is_active: patch.is_active } : {}),
+    },
+  });
+  return { ok: true, game };
+}
+
 async function deleteCustomGame(id) {
   const existing = await prisma.game.findUnique({ where: { id: String(id) } });
   if (!existing) return { error: 'NOT_FOUND' };
@@ -1403,6 +1508,7 @@ module.exports = {
   saveSiteSettings,
   updateGameThumbnail,
   sendTelegramAlert,
+  sendFonnteBuyerMessage,
   syncGamesCatalog,
   listGames,
   syncProductsToDb,
@@ -1446,6 +1552,7 @@ module.exports = {
   rejectGiftCard,
   redeemGiftCardAtomic,
   createCustomGame,
+  updateCustomGame,
   deleteCustomGame,
   encryptLoginVault,
   decryptLoginVault,

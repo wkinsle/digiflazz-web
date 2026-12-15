@@ -13,6 +13,7 @@ const {
   saveSiteSettings,
   updateGameThumbnail,
   sendTelegramAlert,
+  sendFonnteBuyerMessage,
   syncGamesCatalog,
   listGames,
   syncProductsToDb,
@@ -68,6 +69,7 @@ const {
   approveGiftCard,
   rejectGiftCard,
   createCustomGame,
+  updateCustomGame,
   deleteCustomGame,
   encryptLoginVault,
   decryptLoginVault,
@@ -187,9 +189,21 @@ function calculateSellingPrice(basePrice, cfg, discountPercent = 0) {
 
 function autoDetectCheckSkuForGame(game, prepaidList) {
   if (!Array.isArray(prepaidList)) return null;
-  const found = prepaidList.find(
+  let found = prepaidList.find(
     (item) => matchProductToGame(item, game) && isCheckNicknameProduct(item)
   );
+  if (
+    !found &&
+    (game?.id === 'mlbb-gift-skin' ||
+      /mobile legends|mlbb/i.test(String(game?.name || '')))
+  ) {
+    const mlGame = GAMES_CATALOG.find((g) => g.id === 'mobile-legends');
+    if (mlGame) {
+      found = prepaidList.find(
+        (item) => matchProductToGame(item, mlGame) && isCheckNicknameProduct(item)
+      );
+    }
+  }
   return found ? found.buyer_sku_code : null;
 }
 
@@ -1366,6 +1380,7 @@ app.get('/api/config', async (req, res) => {
         profitMarginType: cfg.profitMarginType || 'percent',
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
         membershipConfig: cfg.membershipConfig || {},
+        flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
         disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
         turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
         hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
@@ -1396,6 +1411,7 @@ app.get('/api/config', async (req, res) => {
       disabledGames: cfg.disabledGames || [],
       disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
+      flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
       hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
@@ -1449,6 +1465,29 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
     patch.membershipConfig = {
       ...(existing.membershipConfig || {}),
       ...body.membershipConfig,
+    };
+  }
+  if (body.flashSaleConfig && typeof body.flashSaleConfig === 'object') {
+    const rawItems = Array.isArray(body.flashSaleConfig.items) ? body.flashSaleConfig.items : [];
+    const seen = new Set();
+    const cleanItems = [];
+    for (const it of rawItems) {
+      const sku = String(it?.sku || '').trim();
+      const flashPrice = Math.max(0, Math.round(Number(it?.flashPrice || 0)));
+      const stock = Math.max(1, Math.round(Number(it?.stock || 20)));
+      if (!sku || flashPrice <= 0 || seen.has(sku)) continue;
+      seen.add(sku);
+      cleanItems.push({
+        sku,
+        gameId: String(it?.gameId || '').trim(),
+        flashPrice,
+        stock,
+      });
+    }
+    patch.flashSaleConfig = {
+      enabled: Boolean(body.flashSaleConfig.enabled),
+      endsAt: String(body.flashSaleConfig.endsAt || '').trim(),
+      items: cleanItems,
     };
   }
   if (typeof body.googleClientId === 'string') {
@@ -2078,9 +2117,56 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
   }
 });
 
+function getActiveFlashSaleMap(cfg) {
+  const fsCfg = cfg?.flashSaleConfig;
+  if (!fsCfg || !fsCfg.enabled) return { active: false, endsAt: '', map: new Map() };
+  if (fsCfg.endsAt) {
+    const endMs = new Date(fsCfg.endsAt).getTime();
+    if (!Number.isFinite(endMs) || endMs <= Date.now()) {
+      return { active: false, endsAt: fsCfg.endsAt, map: new Map() };
+    }
+  }
+  const map = new Map();
+  for (const item of Array.isArray(fsCfg.items) ? fsCfg.items : []) {
+    const sku = String(item?.sku || '').trim();
+    const flashPrice = Math.max(0, Number(item?.flashPrice || 0));
+    const stock = Math.max(0, Number(item?.stock || 0));
+    if (sku && flashPrice > 0) {
+      map.set(sku, { sku, gameId: String(item.gameId || ''), flashPrice, stock });
+    }
+  }
+  return { active: true, endsAt: fsCfg.endsAt || '', map };
+}
+
 // --- Storefront Games + Synced Products ---
 function getAllGamesMerged(dbGames = []) {
   const catalogIds = new Set(GAMES_CATALOG.map((g) => g.id));
+  const dbMap = new Map((dbGames || []).map((dg) => [dg.id, dg]));
+  const baseCatalog = GAMES_CATALOG.map((bg) => {
+    const dg = dbMap.get(bg.id);
+    const f = dg?.input_fields;
+    if (!dg || !f?.adminEdited) return bg;
+    return {
+      ...bg,
+      name: dg.name || bg.name,
+      shortName: f.shortName || dg.name || bg.shortName,
+      publisher: f.publisher || bg.publisher,
+      category: f.category || bg.category,
+      thumbnail: dg.thumbnail || bg.thumbnail,
+      inputMode: f.inputMode || bg.inputMode,
+      needsServer: f.needsServer !== undefined ? Boolean(f.needsServer) : bg.needsServer,
+      needsPassword: f.needsPassword !== undefined ? Boolean(f.needsPassword) : bg.needsPassword,
+      needsExtra: f.needsExtra !== undefined ? Boolean(f.needsExtra) : bg.needsExtra,
+      serverType: f.needsServer ? (bg.serverType === 'select' ? 'select' : 'input') : 'none',
+      idLabel: f.idLabel || bg.idLabel,
+      serverLabel: f.serverLabel !== undefined ? f.serverLabel : bg.serverLabel,
+      extraLabel: f.extraLabel !== undefined ? f.extraLabel : bg.extraLabel,
+      extraPlaceholder: f.extraLabel ? `Masukkan ${f.extraLabel}` : bg.extraPlaceholder,
+      helperText: f.helperText !== undefined ? f.helperText : bg.helperText,
+      customerNoFormat: f.customerNoFormat || bg.customerNoFormat,
+      defaultCheckSku: f.defaultCheckSku !== undefined ? f.defaultCheckSku : bg.defaultCheckSku,
+    };
+  });
   const customGames = (dbGames || [])
     .filter(
       (dg) =>
@@ -2120,7 +2206,7 @@ function getAllGamesMerged(dbGames = []) {
         defaultCheckSku: f.defaultCheckSku || '',
       };
     });
-  return [...GAMES_CATALOG, ...customGames];
+  return [...baseCatalog, ...customGames];
 }
 
 app.get('/api/store/games', async (req, res) => {
@@ -2134,6 +2220,7 @@ app.get('/api/store/games', async (req, res) => {
   const isAdmin = isValidAdminRequest(req, cfg);
   const discountPct = isAdmin ? 0 : getBuyerMembershipDiscount(buyer, cfg);
   const productDiscounts = cfg.productDiscounts || {};
+  const fsState = getActiveFlashSaleMap(cfg);
   const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
   const dbThumbMap = new Map((dbGames || []).map((g) => [g.id, g.thumbnail || '']));
   const dbProductBySku = new Map((dbProducts || []).map((p) => [p.sku_code, p]));
@@ -2172,6 +2259,18 @@ app.get('/api/store/games', async (req, res) => {
         if (prodDisc > 0) {
           sellPrice = basePrice > 0 ? Math.max(basePrice + 1, sellPrice - prodDisc) : Math.max(100, sellPrice - prodDisc);
         }
+        const fsItem = !isAdmin && fsState.active ? fsState.map.get(p.buyer_sku_code) : null;
+        let isFlashSale = false;
+        let flashSaleStock = 0;
+        if (fsItem) {
+          const fsPrice = basePrice > 0 ? Math.max(basePrice + 1, fsItem.flashPrice) : Math.max(100, fsItem.flashPrice);
+          if (fsPrice < sellPrice) {
+            sellPrice = fsPrice;
+            isFlashSale = true;
+            flashSaleStock = fsItem.stock || 20;
+          }
+        }
+        const effectiveDisc = sellPrice < originalPrice ? originalPrice - sellPrice : prodDisc;
         const isActive =
           override !== undefined
             ? Boolean(override.is_active) && Boolean(p.buyer_product_status) && Boolean(p.seller_product_status)
@@ -2186,8 +2285,10 @@ app.get('/api/store/games', async (req, res) => {
           type: p.type,
           base_price: basePrice,
           sell_price: sellPrice,
-          original_price: prodDisc > 0 && sellPrice < originalPrice ? originalPrice : null,
-          discount_amount: prodDisc,
+          original_price: sellPrice < originalPrice ? originalPrice : null,
+          discount_amount: effectiveDisc,
+          isFlashSale,
+          flashSaleStock,
           isAdminCostPrice: isAdmin,
           is_active: isActive,
           unlimited_stock: Boolean(p.unlimited_stock),
@@ -2209,6 +2310,17 @@ app.get('/api/store/games', async (req, res) => {
         if (mDisc > 0) {
           mSell = mBase > 0 ? Math.max(mBase + 1, mSell - mDisc) : Math.max(100, mSell - mDisc);
         }
+        const mFsItem = !isAdmin && fsState.active ? fsState.map.get(mp.sku_code) : null;
+        let mIsFlashSale = false;
+        let mFsStock = 0;
+        if (mFsItem) {
+          const mFsPrice = mBase > 0 ? Math.max(mBase + 1, mFsItem.flashPrice) : Math.max(100, mFsItem.flashPrice);
+          if (mFsPrice < mSell) {
+            mSell = mFsPrice;
+            mIsFlashSale = true;
+            mFsStock = mFsItem.stock || 20;
+          }
+        }
         matchedProducts.push({
           buyer_sku_code: mp.sku_code,
           product_name: mp.name,
@@ -2219,8 +2331,10 @@ app.get('/api/store/games', async (req, res) => {
           type: 'Manual',
           base_price: mBase,
           sell_price: mSell,
-          original_price: mDisc > 0 && mSell < mOrig ? mOrig : null,
-          discount_amount: mDisc,
+          original_price: mSell < mOrig ? mOrig : null,
+          discount_amount: mSell < mOrig ? mOrig - mSell : mDisc,
+          isFlashSale: mIsFlashSale,
+          flashSaleStock: mFsStock,
           isAdminCostPrice: isAdmin,
           is_active: Boolean(mp.is_active),
           unlimited_stock: true,
@@ -2384,10 +2498,12 @@ app.post('/api/game/check-id', async (req, res) => {
 
     const cached = (await getPricelistCache('prepaid')) || { data: [] };
     const prepaidList = Array.isArray(cached.data) ? cached.data : [];
-    const savedGameCfg =
-      cfg.gameCheckSkus?.[game.id] ||
-      (game.id === 'mlbb-gift-skin' ? cfg.gameCheckSkus?.['mobile-legends'] : null) ||
-      {};
+    const savedDirect = cfg.gameCheckSkus?.[game.id] || {};
+    const savedMl = game.id === 'mlbb-gift-skin' ? cfg.gameCheckSkus?.['mobile-legends'] || {} : {};
+    const savedGameCfg = {
+      sku: savedDirect.sku || savedMl.sku || '',
+      format: savedDirect.format || savedMl.format || '',
+    };
     const autoSku = autoDetectCheckSkuForGame(game, prepaidList);
 
     const isAdminCaller = isValidAdminRequest(req, cfg);
@@ -2418,6 +2534,7 @@ app.post('/api/game/check-id', async (req, res) => {
     if (!forceRefresh) {
       const cachedId =
         (await getGameIdCache(game.id, customerNo)) ||
+        (game.id === 'mlbb-gift-skin' ? await getGameIdCache('mobile-legends', customerNo) : null) ||
         (await getGameIdCacheBySku(skuUsed, customerNo));
       if (cachedId) {
         return res.json({
@@ -2551,7 +2668,67 @@ app.get('/api/payment-accounts', (_req, res) => {
 });
 
 // --- Helper: Dispatch Idempotent ke Supplier Digiflazz ---
-async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'system') {
+function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
+  const meta = tx.raw?.orderFormMeta || {};
+  const isVilog = Boolean(meta.isViaLogin || tx.raw?.loginVault);
+  const buyerName = tx.buyerUsername || 'Kak';
+  const gameTitle = meta.gameName || tx.gameName || 'Game';
+  const prodTitle = tx.product_name || tx.buyer_sku_code || '-';
+  const inv = tx.provider_ref_id || tx.invoice_number || '-';
+  const followNick = String(followNickname || tx.raw?.followNickname || '').trim();
+
+  if (isVilog) {
+    const lines = [
+      `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎮`,
+      '',
+      'Pembayaran Anda untuk pesanan *Via Login (Vilog)* telah terverifikasi dan *sedang dalam proses pengerjaan* oleh tim kami:',
+      `• *Invoice:* ${inv}`,
+      `• *Game:* ${gameTitle}`,
+      `• *Produk:* ${prodTitle}`,
+      `• *${meta.idLabel || 'Akun Login'}:* ${meta.userId || tx.target_account || '-'}`,
+    ];
+    if (meta.extraInput) {
+      lines.push(`• *${meta.extraLabel || 'Catatan'}:* ${meta.extraInput}`);
+    }
+    lines.push(
+      '',
+      'Mohon tetap pantau *WhatsApp* Anda karena Admin kami akan segera menghubungi Anda untuk konfirmasi verifikasi / permintaan login ke akun Anda. Pastikan akun siap diproses ya Kak. 🙏',
+      '',
+      'Terima kasih,',
+      '*Tomsky Shop*'
+    );
+    return lines.join('\n');
+  }
+
+  const lines = [
+    `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎁`,
+    '',
+    `Pembayaran Anda telah terverifikasi dan pesanan *${gameTitle}* sedang diproses sesuai format data orderan Anda:`,
+    `• *Invoice:* ${inv}`,
+    `• *Produk:* ${prodTitle}`,
+    `• *${meta.idLabel || 'User ID'}:* ${meta.userId || tx.target_account || '-'}`,
+  ];
+  if (meta.zoneId) {
+    lines.push(`• *${meta.serverLabel || 'Server / Zone ID'}:* ${meta.zoneId}`);
+  }
+  if (meta.nickname || tx.verifiedNickname) {
+    lines.push(`• *Nickname:* ${meta.nickname || tx.verifiedNickname}`);
+  }
+  if (meta.extraInput) {
+    lines.push(`• *${meta.extraLabel || 'Input Tambahan'}:* ${meta.extraInput}`);
+  }
+  lines.push(
+    '',
+    '⚠️ *PENTING:* Harap segera *follow kembali* akun pengirim dengan nickname:',
+    `👉 *${followNick || '(Akan diinfokan Admin melalui WhatsApp)'}*`,
+    '',
+    'Jika sudah follow kembali, silakan tunggu proses pengiriman sesuai antrean. Terima kasih! 🙏',
+    '*Tomsky Shop*'
+  );
+  return lines.join('\n');
+}
+
+async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'system', opts = {}) {
   const locked = await acquireSupplierDispatchLock(refId);
   if (!locked) {
     return { skipped: true, reason: 'Order sudah diproses atau status bukan PAID (Idempotency guard).' };
@@ -2577,17 +2754,36 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
 
   // Jika produk bertipe MANUAL (bukan dari Digiflazz), jangan hit API Digiflazz agar tidak error
   const dbProd = await findProductBySku(locked.buyer_sku_code);
-  if (dbProd && dbProd.provider_type === 'MANUAL') {
+  const isManualDispatch =
+    (dbProd && dbProd.provider_type === 'MANUAL') ||
+    Boolean(locked.raw?.orderFormMeta?.isManualOrder || locked.raw?.loginVault);
+  if (isManualDispatch) {
+    const followNick = String(opts?.followNickname || '').trim();
+    const nextRaw = followNick
+      ? { ...(locked.raw || {}), followNickname: followNick }
+      : locked.raw;
     const updatedManual = await updateTransactionRecord(refId, {
       flow_status: 'PROCESSING',
       order_status: 'PROCESSING',
       status: 'Diproses Manual oleh Admin',
-      message: 'Produk non-Digiflazz — silakan proses manual dan update SN jika sudah selesai.',
+      message: followNick
+        ? `Diproses manual — follow kembali nickname: ${followNick}`
+        : 'Produk non-Digiflazz — silakan proses manual dan update SN jika sudah selesai.',
+      ...(nextRaw ? { raw: nextRaw } : {}),
     });
+    const buyerWa = String(locked.buyerContact || '').trim();
+    let waNotif = { ok: false, skipped: true };
+    if (buyerWa) {
+      const waMsg = buildManualOrderBuyerWaMessage(
+        { ...locked, raw: nextRaw || locked.raw },
+        followNick
+      );
+      waNotif = await sendFonnteBuyerMessage(buyerWa, waMsg);
+    }
     await sendTelegramAlert(
-      `📦 <b>ORDER PRODUK MANUAL!</b>\nInvoice: <code>${refId}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>\nHarga: Rp ${Number(locked.amount || 0).toLocaleString('id-ID')}`
+      `📦 <b>ORDER PRODUK MANUAL!</b>\nInvoice: <code>${refId}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>\nWA Konsumen: <code>${buyerWa || '-'}</code>\nNotif WA Buyer: ${waNotif.ok ? '✅ Terkirim' : waNotif.skipped ? '⏭️ Dilewati (token/no WA kosong)' : '❌ Gagal'}\nHarga: Rp ${Number(locked.amount || 0).toLocaleString('id-ID')}`
     );
-    return { ok: true, manualFulfillment: true, transaction: updatedManual };
+    return { ok: true, manualFulfillment: true, waNotif, transaction: updatedManual };
   }
 
   // Proteksi Keuangan 2: Cek saldo supplier cukup sebelum hit transaksi
@@ -2729,6 +2925,36 @@ app.post('/api/transaction', async (req, res) => {
         ? `${baseCustomerNo} | ${extraInput}`
         : baseCustomerNo;
 
+    const skuClean = String(buyer_sku_code).trim();
+    const [cached, dbProduct] = await Promise.all([
+      getPricelistCache('prepaid'),
+      findProductBySku(skuClean),
+    ]);
+    const isManualOrder = Boolean(
+      isViaLogin || game?.isManualGame || dbProduct?.provider_type === 'MANUAL'
+    );
+    const effectiveWa = String(buyerContact || buyer.whatsapp || '').trim();
+    const waDigits = effectiveWa.replace(/\D+/g, '');
+    if (isManualOrder && waDigits.length < 8) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Nomor WhatsApp wajib diisi untuk Orderan Manual agar notifikasi proses dapat dikirim otomatis.',
+      });
+    }
+
+    const orderFormMeta = {
+      isManualOrder,
+      isViaLogin,
+      gameName: game?.name || '',
+      idLabel: game?.idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID'),
+      userId: isViaLogin ? maskEmailForDisplay(loginEmail) : String(userId || '').trim(),
+      serverLabel: game?.serverLabel || '',
+      zoneId: String(zoneId || '').trim(),
+      extraLabel: game?.extraLabel || '',
+      extraInput,
+      nickname: String(verifiedNickname || '').trim(),
+    };
+
     const encryptedRaw = isViaLogin
       ? {
           loginVault: encryptLoginVault({
@@ -2736,10 +2962,12 @@ app.post('/api/transaction', async (req, res) => {
             password: loginPassword,
             ...(extraInput ? { extra: extraInput } : {}),
           }),
+          orderFormMeta,
         }
-      : extraInput
-        ? { extraInput }
-        : undefined;
+      : {
+          ...(extraInput ? { extraInput } : {}),
+          orderFormMeta,
+        };
 
     if (!customerNo) {
       return res.status(400).json({
@@ -2749,11 +2977,6 @@ app.post('/api/transaction', async (req, res) => {
     }
 
     // Harga WAJIB diambil dari database / pricelist cache, abaikan harga dari frontend
-    const skuClean = String(buyer_sku_code).trim();
-    const [cached, dbProduct] = await Promise.all([
-      getPricelistCache('prepaid'),
-      findProductBySku(skuClean),
-    ]);
     const cachedProduct = (cached?.data || []).find(
       (p) => p.buyer_sku_code === skuClean
     );
@@ -2798,6 +3021,15 @@ app.post('/api/transaction', async (req, res) => {
       const prodDisc = Math.max(0, Number(cfg.productDiscounts?.[skuClean] || 0));
       if (prodDisc > 0) {
         sellPrice = basePrice > 0 ? Math.max(basePrice + 1, sellPrice - prodDisc) : Math.max(100, sellPrice - prodDisc);
+      }
+
+      const fsState = getActiveFlashSaleMap(cfg);
+      if (fsState.active && fsState.map.has(skuClean)) {
+        const fsItem = fsState.map.get(skuClean);
+        const fsPrice = basePrice > 0 ? Math.max(basePrice + 1, fsItem.flashPrice) : Math.max(100, fsItem.flashPrice);
+        if (fsPrice < sellPrice) {
+          sellPrice = fsPrice;
+        }
       }
 
       const cleanPromo = String(req.body?.promoCode || '').trim().toUpperCase();
@@ -3336,15 +3568,20 @@ app.post('/api/admin/orders/:refId/confirm', requireAdminToken, async (req, res)
     }
 
     const cfg = await getConfig();
+    const followNickname = String(req.body?.followNickname || '').trim();
     const dispatched = await dispatchOrderToDigiflazzIdempotent(
       confirmRes.order.provider_ref_id,
       cfg,
-      req.admin.username
+      req.admin.username,
+      { followNickname }
     );
 
+    const waInfo = dispatched?.waNotif?.ok
+      ? ' & Notifikasi WA terkirim ke konsumen!'
+      : '';
     return res.json({
       ok: true,
-      message: 'Pembayaran terkonfirmasi & order diproses ke Digiflazz.',
+      message: `Pembayaran terkonfirmasi & order diproses${waInfo}`,
       transaction: dispatched.transaction || confirmRes.order,
       dispatched,
     });
@@ -3542,6 +3779,18 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
     return res.status(201).json({ ok: true, game });
   } catch (err) {
     return res.status(400).json({ ok: false, error: `Gagal menambah game: ${err.message}` });
+  }
+});
+
+app.patch('/api/admin/games/:id', requireAdminToken, async (req, res) => {
+  try {
+    const out = await updateCustomGame(req.params.id, req.body || {});
+    if (out.error === 'NOT_FOUND') {
+      return res.status(404).json({ ok: false, error: 'Kategori game tidak ditemukan.' });
+    }
+    return res.json({ ok: true, game: out.game });
+  } catch (err) {
+    return res.status(400).json({ ok: false, error: `Gagal memperbarui game: ${err.message}` });
   }
 });
 

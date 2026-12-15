@@ -137,6 +137,13 @@ function switchAdminTab(tabName) {
     loadAdminTransactions();
     if (tabName === 'buyers') loadAdminBuyers();
   }
+  if (state.adminUnlocked && tabName === 'flashsale') {
+    renderAdminFlashSaleTab();
+  }
+  if (state.adminUnlocked && tabName === 'manualcatalog') {
+    renderCustomGamesAdminList();
+    renderAdminManualCatalogTab();
+  }
 }
 
 function showAuthMode(mode = 'login') {
@@ -563,8 +570,12 @@ function startFlashSaleTimer() {
   flashSaleTimerStarted = true;
   const update = () => {
     const now = new Date();
-    const end = new Date(now);
-    end.setHours(23, 59, 59, 999);
+    const rawEnd = state.config?.flashSaleConfig?.endsAt;
+    let end = rawEnd ? new Date(rawEnd) : null;
+    if (!end || Number.isNaN(end.getTime())) {
+      end = new Date(now);
+      end.setHours(23, 59, 59, 999);
+    }
     const diff = Math.max(0, Math.floor((end.getTime() - now.getTime()) / 1000));
     const hh = String(Math.floor(diff / 3600)).padStart(2, '0');
     const mm = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
@@ -583,49 +594,88 @@ function renderFlashSaleSection() {
   if (!sec || !track) return;
 
   const lang = localStorage.getItem('tomsky_lang') === 'en' ? 'en' : 'id';
+  const fsCfg = state.config?.flashSaleConfig;
   const deals = [];
 
-  for (const g of state.games || []) {
-    for (const p of g.products || []) {
-      const disc = Number(p.discountAmount || 0);
-      const orig = Number(p.originalPrice || p.price || 0);
-      const finalP = Number(p.price || 0);
-      if (disc > 0 && orig > finalP && finalP > 0) {
+  if (fsCfg && Array.isArray(fsCfg.items) && fsCfg.items.length > 0) {
+    if (!fsCfg.enabled) {
+      sec.hidden = true;
+      return;
+    }
+    if (fsCfg.endsAt) {
+      const endMs = new Date(fsCfg.endsAt).getTime();
+      if (!Number.isFinite(endMs) || endMs <= Date.now()) {
+        sec.hidden = true;
+        return;
+      }
+    }
+    const itemMap = new Map(fsCfg.items.map((it) => [it.sku, it]));
+    for (const g of state.games || []) {
+      for (const p of g.products || []) {
+        const fsItem = itemMap.get(p.buyer_sku_code);
+        if (!fsItem) continue;
+        const newP = Number(p.sell_price || fsItem.flashPrice || 0);
+        const orig = Number(p.original_price || p.sell_price || newP);
         deals.push({
           type: 'game',
           gameId: g.id,
           gameName: g.name,
           thumb: g.thumbnail || `/images/games/${g.id}.jpg`,
           productName: p.product_name,
-          oldPrice: orig,
-          newPrice: finalP,
-          saveAmount: orig - finalP,
-          stock: 99,
+          oldPrice: orig > newP ? orig : Math.round(newP * 1.15),
+          newPrice: newP,
+          saveAmount: Math.max(0, (orig > newP ? orig : Math.round(newP * 1.15)) - newP),
+          stock: Number(fsItem.stock || 20),
         });
       }
     }
-  }
+  } else {
+    if (fsCfg && fsCfg.enabled === false && fsCfg.endsAt) {
+      sec.hidden = true;
+      return;
+    }
+    for (const g of state.games || []) {
+      for (const p of g.products || []) {
+        const disc = Number(p.discount_amount || p.discountAmount || 0);
+        const orig = Number(p.original_price || p.originalPrice || p.sell_price || p.price || 0);
+        const finalP = Number(p.sell_price || p.price || 0);
+        if (disc > 0 && orig > finalP && finalP > 0) {
+          deals.push({
+            type: 'game',
+            gameId: g.id,
+            gameName: g.name,
+            thumb: g.thumbnail || `/images/games/${g.id}.jpg`,
+            productName: p.product_name,
+            oldPrice: orig,
+            newPrice: finalP,
+            saveAmount: orig - finalP,
+            stock: 99,
+          });
+        }
+      }
+    }
 
-  // Tambahkan promo Membership & Skin populer jika slot Flash Sale masih < 5
-  if (deals.length < 5) {
-    const mc = state.config?.membershipConfig || {};
-    const tiers = [
-      { key: 'tom', name: mc.tom?.name || 'Tier Tom', price: Number(mc.tom?.price || 50000), disc: mc.tom?.discountPercent ?? 1 },
-      { key: 'tomtom', name: mc.tomtom?.name || 'Tier TomTom', price: Number(mc.tomtom?.price || 100000), disc: mc.tomtom?.discountPercent ?? 2 },
-      { key: 'tomtomtom', name: mc.tomtomtom?.name || 'Tier TomTomTom', price: Number(mc.tomtomtom?.price || 300000), disc: mc.tomtomtom?.discountPercent ?? 3 },
-    ];
-    for (const t of tiers) {
-      if (deals.length >= 5) break;
-      deals.push({
-        type: 'membership',
-        gameName: 'Upgrade Membership',
-        thumb: '/images/logo.png',
-        productName: `${t.name} (${lang === 'en' ? 'Discount' : 'Diskon'} ${t.disc}%)`,
-        oldPrice: Math.round(t.price * 1.25),
-        newPrice: t.price,
-        saveAmount: Math.round(t.price * 0.25),
-        stock: 50,
-      });
+    // Tambahkan promo Membership & Skin populer jika slot Flash Sale masih < 5
+    if (deals.length < 5) {
+      const mc = state.config?.membershipConfig || {};
+      const tiers = [
+        { key: 'tom', name: mc.tom?.name || 'Tier Tom', price: Number(mc.tom?.price || 50000), disc: mc.tom?.discountPercent ?? 1 },
+        { key: 'tomtom', name: mc.tomtom?.name || 'Tier TomTom', price: Number(mc.tomtom?.price || 100000), disc: mc.tomtom?.discountPercent ?? 2 },
+        { key: 'tomtomtom', name: mc.tomtomtom?.name || 'Tier TomTomTom', price: Number(mc.tomtomtom?.price || 300000), disc: mc.tomtomtom?.discountPercent ?? 3 },
+      ];
+      for (const t of tiers) {
+        if (deals.length >= 5) break;
+        deals.push({
+          type: 'membership',
+          gameName: 'Upgrade Membership',
+          thumb: '/images/logo.png',
+          productName: `${t.name} (${lang === 'en' ? 'Discount' : 'Diskon'} ${t.disc}%)`,
+          oldPrice: Math.round(t.price * 1.25),
+          newPrice: t.price,
+          saveAmount: Math.round(t.price * 0.25),
+          stock: 50,
+        });
+      }
     }
   }
 
@@ -809,6 +859,7 @@ function openGameOrder(gameId) {
   $('#check-id-result').hidden = true;
   $('#order-product-search').value = '';
 
+  syncManualOrderContactRequirement();
   renderOrderProducts();
   updateCheckoutSummary();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -905,6 +956,7 @@ function renderOrderProducts() {
       );
       if (!prod) return;
       state.selectedProduct = prod;
+      syncManualOrderContactRequirement();
       renderOrderProducts();
       updateCheckoutSummary();
     });
@@ -1208,10 +1260,44 @@ async function handleCheckGameId(e) {
   else showToast(d.pending ? 'Sedang mengecek ID...' : 'ID tidak ditemukan', d.pending ? 'ok' : 'err');
 }
 
+function syncManualOrderContactRequirement() {
+  const g = state.selectedGame;
+  const p = state.selectedProduct;
+  const isManual = Boolean(
+    g?.isManualGame || g?.inputMode === 'via_login' || p?.provider_type === 'MANUAL'
+  );
+  const input = $('#order-contact');
+  const badge = $('#order-contact-badge');
+  const hint = $('#order-contact-hint');
+  if (input) {
+    input.required = isManual;
+    if (isManual && !input.value.trim() && state.buyerProfile?.whatsapp) {
+      input.value = state.buyerProfile.whatsapp;
+    }
+  }
+  if (badge) {
+    badge.textContent = isManual ? 'Wajib' : 'Opsional';
+    badge.style.color = isManual ? '#f87171' : '';
+    badge.style.borderColor = isManual ? 'rgba(248,113,113,0.4)' : '';
+  }
+  if (hint) {
+    hint.style.display = isManual ? 'block' : 'none';
+  }
+  return isManual;
+}
+
 async function handleSubmitOrder() {
   const g = state.selectedGame;
   const p = state.selectedProduct;
   if (!g || !p) return;
+
+  const isManual = syncManualOrderContactRequirement();
+  const contactVal = ($('#order-contact')?.value || '').trim();
+  if (isManual && contactVal.replace(/\D+/g, '').length < 8) {
+    showToast('Nomor WhatsApp wajib diisi untuk Orderan Manual agar notifikasi terkirim otomatis!', 'err');
+    $('#order-contact')?.focus();
+    return;
+  }
 
   const btn = $('#btn-submit-order');
   btn.disabled = true;
@@ -1724,6 +1810,8 @@ async function loadAdminData() {
   renderAdminCheckIdTable();
   renderAdminManualOrders();
   renderAdminGameCovers();
+  renderAdminFlashSaleTab();
+  renderAdminManualCatalogTab();
   if (state.config?.username && state.config?.hasApiKey) {
     refreshSaldo(true);
   }
@@ -1874,28 +1962,77 @@ async function loadAdminPromos() {
   });
 }
 
+function resetCustomGameForm() {
+  const form = $('#add-custom-game-form');
+  if (form) form.reset();
+  if ($('#cg-edit-id')) $('#cg-edit-id').value = '';
+  if ($('#cg-edit-banner')) $('#cg-edit-banner').hidden = true;
+  if ($('#cg-submit-btn')) $('#cg-submit-btn').textContent = 'Simpan Kategori Game';
+  if ($('#cg-input-count')) $('#cg-input-count').value = '2';
+  if ($('#cg-server-wrap')) $('#cg-server-wrap').hidden = false;
+  if ($('#cg-extra-wrap')) $('#cg-extra-wrap').hidden = true;
+}
+
+function openEditCustomGameForm(g) {
+  if (!g) return;
+  openAdminAddModal('game');
+  if ($('#cg-edit-id')) $('#cg-edit-id').value = g.id;
+  if ($('#cg-edit-banner')) $('#cg-edit-banner').hidden = false;
+  if ($('#cg-edit-name-label')) $('#cg-edit-name-label').textContent = g.name;
+  if ($('#cg-submit-btn')) $('#cg-submit-btn').textContent = 'Simpan Perubahan';
+  if ($('#cg-name')) $('#cg-name').value = g.name || '';
+  const modeVal = g.inputMode === 'via_login' ? 'via_login' : g.defaultCheckSku ? 'id_digiflazz' : 'id_server';
+  if ($('#cg-mode')) $('#cg-mode').value = modeVal;
+  const cnt = g.extraLabel ? 3 : g.serverLabel ? 2 : 1;
+  if ($('#cg-input-count')) $('#cg-input-count').value = String(cnt);
+  if ($('#cg-server-wrap')) $('#cg-server-wrap').hidden = cnt < 2;
+  if ($('#cg-extra-wrap')) $('#cg-extra-wrap').hidden = cnt < 3;
+  if ($('#cg-id-preset')) {
+    const opts = Array.from($('#cg-id-preset').options).map((o) => o.value);
+    $('#cg-id-preset').value = opts.includes(g.idLabel) ? g.idLabel : 'Custom';
+  }
+  if ($('#cg-id-label')) $('#cg-id-label').value = g.idLabel || '';
+  if ($('#cg-server-label')) $('#cg-server-label').value = g.serverLabel || '';
+  if ($('#cg-extra-label')) $('#cg-extra-label').value = g.extraLabel || '';
+  if ($('#cg-publisher')) $('#cg-publisher').value = g.publisher || 'Non-Digiflazz';
+  if ($('#cg-check-sku')) $('#cg-check-sku').value = g.defaultCheckSku || '';
+  if ($('#cg-format')) $('#cg-format').value = g.customerNoFormat || 'id_only';
+  if ($('#cg-thumb')) $('#cg-thumb').value = g.thumbnail || '';
+  if ($('#cg-helper')) $('#cg-helper').value = g.helperText || '';
+}
+
 function renderCustomGamesAdminList() {
   const wrap = $('#admin-custom-games-list');
   if (!wrap) return;
-  const customs = (state.games || []).filter((g) => g.isCustomGame);
-  if (!customs.length) {
+  const editable = [...(state.games || [])].sort((a, b) => {
+    const score = (g) => (g.isManualGame || g.isCustomGame ? 0 : g.isAutoDigiflazzGame ? 1 : 2);
+    return score(a) - score(b);
+  });
+  if (!editable.length) {
     wrap.innerHTML = '';
     return;
   }
   wrap.innerHTML = `
-    <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:6px;">Kategori Game Custom (Non-Digiflazz):</div>
+    <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:6px;">Semua Kategori Game (Manual, Custom &amp; Auto-Digiflazz — Klik ✏️ untuk edit):</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
-      ${customs
+      ${editable
         .map(
           (g) => `
-          <span class="status-tag pending" style="display:inline-flex;align-items:center;gap:6px;">
-            ${escapeHtml(g.name)} (${escapeHtml(g.inputMode)})
-            <button type="button" class="btn btn-ghost btn-xs btn-del-custom-game" data-id="${escapeHtml(g.id)}" style="padding:0 4px;">&times;</button>
+          <span class="status-tag ${g.isManualGame || g.isCustomGame ? 'pending' : 'sukses'}" style="display:inline-flex;align-items:center;gap:6px;">
+            ${escapeHtml(g.name)} (${escapeHtml(g.inputMode || 'id_server')})
+            <button type="button" class="btn btn-ghost btn-xs btn-edit-custom-game" data-id="${escapeHtml(g.id)}" title="Edit Kategori" style="padding:0 4px;">✏️</button>
+            ${g.isCustomGame ? `<button type="button" class="btn btn-ghost btn-xs btn-del-custom-game" data-id="${escapeHtml(g.id)}" title="Hapus" style="padding:0 4px;">&times;</button>` : ''}
           </span>`
         )
         .join('')}
     </div>
   `;
+  wrap.querySelectorAll('.btn-edit-custom-game').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const g = (state.games || []).find((x) => x.id === btn.dataset.id);
+      if (g) openEditCustomGameForm(g);
+    });
+  });
   wrap.querySelectorAll('.btn-del-custom-game').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!confirm('Hapus kategori game custom ini?')) return;
@@ -1913,18 +2050,109 @@ function renderCustomGamesAdminList() {
   });
 }
 
+function toLocalDatetimeInputValue(isoStr) {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function populateFlashSaleProductSelect(gameId) {
+  const prodSel = $('#fs-admin-product');
+  if (!prodSel) return;
+  const g = (state.games || []).find((x) => x.id === gameId);
+  const prods = g?.products || [];
+  if (!prods.length) {
+    prodSel.innerHTML = '<option value="">(Tidak ada produk di kategori ini)</option>';
+    return;
+  }
+  prodSel.innerHTML = prods
+    .map(
+      (p) =>
+        `<option value="${escapeHtml(p.buyer_sku_code)}" data-price="${Number(p.sell_price || 0)}">${escapeHtml(p.product_name)} — ${formatRp(p.sell_price || 0)} [${escapeHtml(p.buyer_sku_code)}]</option>`
+    )
+    .join('');
+}
+
+function renderAdminFlashSaleTab() {
+  const fsCfg = state.config?.flashSaleConfig || { enabled: false, endsAt: '', items: [] };
+  const enEl = $('#fs-admin-enabled');
+  const endEl = $('#fs-admin-ends-at');
+  if (enEl) enEl.checked = Boolean(fsCfg.enabled);
+  if (endEl) endEl.value = toLocalDatetimeInputValue(fsCfg.endsAt);
+
+  const gameSel = $('#fs-admin-game');
+  if (gameSel) {
+    const prevVal = gameSel.value;
+    const gamesWithProds = (state.games || []).filter((g) => (g.products || []).length > 0);
+    gameSel.innerHTML = gamesWithProds
+      .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} (${(g.products || []).length})</option>`)
+      .join('');
+    if (prevVal && gamesWithProds.some((g) => g.id === prevVal)) {
+      gameSel.value = prevVal;
+    }
+    populateFlashSaleProductSelect(gameSel.value);
+  }
+
+  const tbody = $('#admin-flashsale-tbody');
+  if (!tbody) return;
+  const items = Array.isArray(fsCfg.items) ? fsCfg.items : [];
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:16px;">Belum ada produk di daftar Flash Sale. Tambahkan melalui form di atas.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = items
+    .map((it) => {
+      const g = (state.games || []).find((x) => x.id === it.gameId) || (state.games || []).find((x) => (x.products || []).some((p) => p.buyer_sku_code === it.sku));
+      const p = g?.products?.find((x) => x.buyer_sku_code === it.sku);
+      return `
+        <tr>
+          <td>${escapeHtml(g?.name || it.gameId || '-')}</td>
+          <td><strong>${escapeHtml(p?.product_name || it.sku)}</strong><div style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(it.sku)}</div></td>
+          <td>${p ? formatRp(p.original_price || p.sell_price || 0) : '-'}</td>
+          <td><strong style="color:var(--accent);">${formatRp(it.flashPrice)}</strong></td>
+          <td>${Number(it.stock || 0)}</td>
+          <td><button type="button" class="btn btn-danger btn-xs btn-del-fs-item" data-sku="${escapeHtml(it.sku)}">Hapus</button></td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  tbody.querySelectorAll('.btn-del-fs-item').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sku = btn.dataset.sku;
+      const cur = state.config?.flashSaleConfig || { enabled: false, endsAt: '', items: [] };
+      const next = {
+        ...cur,
+        items: (cur.items || []).filter((x) => x.sku !== sku),
+      };
+      const res = await apiFetch('/api/config', {
+        method: 'POST',
+        body: JSON.stringify({ flashSaleConfig: next }),
+      });
+      if (res.data?.ok) {
+        showToast('Produk dihapus dari Flash Sale.');
+        await loadConfigAndStore();
+        renderAdminFlashSaleTab();
+      } else {
+        showToast(res.data?.error || 'Gagal menghapus item Flash Sale', 'err');
+      }
+    });
+  });
+}
+
 function renderAdminProductsTable() {
   const tbody = $('#admin-products-tbody');
+  if (!tbody) return;
   const q = ($('#admin-prod-filter')?.value || '').trim().toLowerCase();
   const gameFilter = $('#admin-prod-game-filter')?.value || 'ALL';
-  const providerFilter = $('#admin-prod-provider-filter')?.value || 'ALL';
 
-  const allProds = state.adminProducts || [];
+  const dfProds = (state.adminProducts || []).filter((p) => p.provider_type !== 'MANUAL');
 
-  // Populate game filter dropdown dynamically
   const gameFilterSel = $('#admin-prod-game-filter');
   if (gameFilterSel) {
-    const uniqueGames = [...new Set(allProds.map((p) => p.game_id).filter(Boolean))].sort();
+    const uniqueGames = [...new Set(dfProds.map((p) => p.game_id).filter(Boolean))].sort();
     const prevVal = gameFilterSel.value || 'ALL';
     gameFilterSel.innerHTML =
       `<option value="ALL">Semua Game (${uniqueGames.length})</option>` +
@@ -1932,20 +2160,58 @@ function renderAdminProductsTable() {
     if (uniqueGames.includes(prevVal)) gameFilterSel.value = prevVal;
   }
 
-  const list = allProds.filter((p) => {
+  const list = dfProds.filter((p) => {
     const matchQ =
       !q ||
       p.sku_code.toLowerCase().includes(q) ||
       p.name.toLowerCase().includes(q) ||
       p.game_id.toLowerCase().includes(q);
     const matchGame = gameFilter === 'ALL' || p.game_id === gameFilter;
-    const matchProv = providerFilter === 'ALL' || p.provider_type === providerFilter;
-    return matchQ && matchGame && matchProv;
+    return matchQ && matchGame;
   });
 
   const countEl = $('#admin-prod-count');
-  if (countEl) countEl.textContent = `${list.length} dari ${allProds.length} produk`;
+  if (countEl) countEl.textContent = `${list.length} dari ${dfProds.length} produk Digiflazz`;
 
+  renderProductRowsAndBind(tbody, list);
+  renderAdminManualCatalogTab();
+}
+
+function renderAdminManualCatalogTab() {
+  const tbody = $('#admin-manual-products-tbody');
+  if (!tbody) return;
+  const q = ($('#manual-prod-filter')?.value || '').trim().toLowerCase();
+  const gameFilter = $('#manual-prod-game-filter')?.value || 'ALL';
+
+  const manualProds = (state.adminProducts || []).filter((p) => p.provider_type === 'MANUAL');
+
+  const gameFilterSel = $('#manual-prod-game-filter');
+  if (gameFilterSel) {
+    const uniqueGames = [...new Set(manualProds.map((p) => p.game_id).filter(Boolean))].sort();
+    const prevVal = gameFilterSel.value || 'ALL';
+    gameFilterSel.innerHTML =
+      `<option value="ALL">Semua Kategori (${uniqueGames.length})</option>` +
+      uniqueGames.map((gid) => `<option value="${escapeHtml(gid)}">${escapeHtml(gid)}</option>`).join('');
+    if (uniqueGames.includes(prevVal)) gameFilterSel.value = prevVal;
+  }
+
+  const list = manualProds.filter((p) => {
+    const matchQ =
+      !q ||
+      p.sku_code.toLowerCase().includes(q) ||
+      p.name.toLowerCase().includes(q) ||
+      p.game_id.toLowerCase().includes(q);
+    const matchGame = gameFilter === 'ALL' || p.game_id === gameFilter;
+    return matchQ && matchGame;
+  });
+
+  const countEl = $('#admin-manual-prod-count');
+  if (countEl) countEl.textContent = `${list.length} dari ${manualProds.length} produk manual`;
+
+  renderProductRowsAndBind(tbody, list);
+}
+
+function renderProductRowsAndBind(tbody, list) {
   if (list.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;color:var(--text-muted)">Tidak ada produk yang cocok dengan filter.</td></tr>`;
     return;
@@ -2014,29 +2280,29 @@ function renderAdminProductsTable() {
     })
     .join('');
 
-  $$('.ep-img-file').forEach((inp) => {
+  tbody.querySelectorAll('.ep-img-file').forEach((inp) => {
     inp.addEventListener('change', async () => {
       const f = inp.files?.[0];
       if (!f) return;
       const dataUrl = await readAndCompressImage(f, 512);
-      const el = document.querySelector(`.ep-img[data-id="${inp.dataset.id}"]`);
+      const el = tbody.querySelector(`.ep-img[data-id="${inp.dataset.id}"]`);
       if (el) el.value = dataUrl;
     });
   });
 
-  $$('.btn-save-prod').forEach((btn) => {
+  tbody.querySelectorAll('.btn-save-prod').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.id;
       const payload = {
-        name: document.querySelector(`.ep-name[data-id="${id}"]`)?.value.trim(),
-        sell_price: Number(document.querySelector(`.ep-sell[data-id="${id}"]`)?.value || 0),
-        discount_amount: Number(document.querySelector(`.ep-discount[data-id="${id}"]`)?.value || 0),
-        image_url: document.querySelector(`.ep-img[data-id="${id}"]`)?.value.trim() || '',
-        is_active: Boolean(document.querySelector(`.ep-active[data-id="${id}"]`)?.checked),
+        name: tbody.querySelector(`.ep-name[data-id="${id}"]`)?.value.trim(),
+        sell_price: Number(tbody.querySelector(`.ep-sell[data-id="${id}"]`)?.value || 0),
+        discount_amount: Number(tbody.querySelector(`.ep-discount[data-id="${id}"]`)?.value || 0),
+        image_url: tbody.querySelector(`.ep-img[data-id="${id}"]`)?.value.trim() || '',
+        is_active: Boolean(tbody.querySelector(`.ep-active[data-id="${id}"]`)?.checked),
       };
-      const skuEl = document.querySelector(`.ep-sku[data-id="${id}"]`);
+      const skuEl = tbody.querySelector(`.ep-sku[data-id="${id}"]`);
       if (skuEl) payload.sku_code = skuEl.value.trim();
-      const baseEl = document.querySelector(`.ep-base[data-id="${id}"]`);
+      const baseEl = tbody.querySelector(`.ep-base[data-id="${id}"]`);
       if (baseEl) payload.base_price = Number(baseEl.value || 0);
 
       btn.disabled = true;
@@ -2055,7 +2321,7 @@ function renderAdminProductsTable() {
     });
   });
 
-  $$('.btn-del-prod').forEach((btn) => {
+  tbody.querySelectorAll('.btn-del-prod').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (!confirm('Hapus produk manual ini?')) return;
       const r = await apiFetch(`/api/admin/products/${encodeURIComponent(btn.dataset.id)}`, {
@@ -2873,7 +3139,7 @@ async function renderAdminManualOrders() {
           (t) => `
       <tr>
         <td><code>${escapeHtml(t.ref_id)}</code><br><small>${new Date(t.createdAt).toLocaleString('id-ID')}</small></td>
-        <td><code>@${escapeHtml(t.buyerUsername || '-')}</code><br><small>${escapeHtml(t.customer_no)}</small></td>
+        <td><code>@${escapeHtml(t.buyerUsername || '-')}</code><br><small>${escapeHtml(t.customer_no)}</small>${t.buyerContact ? `<br><small style="color:var(--accent);">WA: ${escapeHtml(t.buyerContact)}</small>` : ''}</td>
         <td>${escapeHtml(t.product_name)}</td>
         <td>
           <strong>${formatRp(t.total_transfer || t.sell_price)}</strong><br>
@@ -2890,6 +3156,7 @@ async function renderAdminManualOrders() {
             ['PAYMENT_UPLOADED', 'PENDING_PAYMENT'].includes(t.flow_status)
               ? `<div style="display:flex;flex-direction:column;gap:4px;">
                   <input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi (opsional)" style="padding:4px 8px;font-size:0.78rem;" />
+                  ${!t.hasLoginVault ? `<input type="text" class="follow-nick-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="Nickname follow kembali (Gift Skin)" style="padding:4px 8px;font-size:0.78rem;" />` : ''}
                   <div class="btn-group">
                     <button type="button" class="btn btn-primary btn-xs btn-confirm-manual" data-ref="${escapeHtml(t.ref_id)}">Konfirmasi &amp; Proses</button>
                     <button type="button" class="btn btn-ghost btn-xs btn-reject-manual" data-ref="${escapeHtml(t.ref_id)}">Tolak</button>
@@ -2939,10 +3206,11 @@ async function renderAdminManualOrders() {
     btn.addEventListener('click', async () => {
       const refId = btn.dataset.ref;
       const mutasi = document.querySelector(`.mutasi-input[data-ref="${refId}"]`)?.value.trim() || `ADMIN-ACC-${Date.now()}`;
+      const followNickname = document.querySelector(`.follow-nick-input[data-ref="${refId}"]`)?.value.trim() || '';
       btn.disabled = true;
       const r = await apiFetch(`/api/admin/orders/${encodeURIComponent(refId)}/confirm`, {
         method: 'POST',
-        body: JSON.stringify({ bankMutationRef: mutasi }),
+        body: JSON.stringify({ bankMutationRef: mutasi, followNickname }),
       });
       btn.disabled = false;
       if (r.data?.ok) {
@@ -3704,8 +3972,21 @@ document.addEventListener('DOMContentLoaded', () => {
   const closeAddModal = () => {
     if (addProdModal) addProdModal.hidden = true;
   };
-  $('#btn-toggle-add-prod-drawer')?.addEventListener('click', () => {
+  window.openAdminAddModal = (mtab = 'product') => {
     if (addProdModal) addProdModal.hidden = false;
+    $$('.admin-mtab').forEach((t) => t.classList.toggle('active', t.dataset.mtab === mtab));
+    $$('.admin-mtab-panel').forEach((p) => p.classList.toggle('active', p.id === `admin-mtab-${mtab}`));
+    const titleEl = $('#admin-add-modal-title');
+    if (titleEl) {
+      titleEl.textContent = mtab === 'game' ? 'Tambah / Edit Kategori Game' : 'Tambah Produk Manual';
+    }
+  };
+  $('#btn-toggle-add-prod-drawer')?.addEventListener('click', () => {
+    openAdminAddModal('product');
+  });
+  $('#btn-open-add-category-modal')?.addEventListener('click', () => {
+    resetCustomGameForm();
+    openAdminAddModal('game');
   });
   $('#btn-close-add-prod-modal')?.addEventListener('click', closeAddModal);
   $$('.btn-cancel-add-modal').forEach((b) => b.addEventListener('click', closeAddModal));
@@ -3714,19 +3995,12 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $$('.admin-mtab').forEach((tab) => {
     tab.addEventListener('click', () => {
-      $$('.admin-mtab').forEach((t) => t.classList.remove('active'));
-      $$('.admin-mtab-panel').forEach((p) => p.classList.remove('active'));
-      tab.classList.add('active');
-      $(`#admin-mtab-${tab.dataset.mtab}`)?.classList.add('active');
-      const titleEl = $('#admin-add-modal-title');
-      if (titleEl) {
-        titleEl.textContent =
-          tab.dataset.mtab === 'game' ? 'Tambah Kategori Game' : 'Tambah Produk';
-      }
+      openAdminAddModal(tab.dataset.mtab);
     });
   });
   $('#admin-prod-game-filter')?.addEventListener('change', renderAdminProductsTable);
-  $('#admin-prod-provider-filter')?.addEventListener('change', renderAdminProductsTable);
+  $('#manual-prod-filter')?.addEventListener('input', renderAdminManualCatalogTab);
+  $('#manual-prod-game-filter')?.addEventListener('change', renderAdminManualCatalogTab);
   $('#cg-input-count')?.addEventListener('change', (e) => {
     const cnt = Number(e.target.value || 2);
     const sw = $('#cg-server-wrap');
@@ -3753,35 +4027,110 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  $('#btn-cancel-edit-cg')?.addEventListener('click', resetCustomGameForm);
+
   if (addCustomGameForm) {
     addCustomGameForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      const editId = ($('#cg-edit-id')?.value || '').trim();
       const rawMode = $('#cg-mode').value;
-      const res = await apiFetch('/api/admin/games', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: $('#cg-name').value.trim(),
-          inputMode: rawMode === 'via_login' ? 'via_login' : 'id_server',
-          publisher: $('#cg-publisher').value.trim() || 'Non-Digiflazz',
-          idLabel: $('#cg-id-label').value.trim(),
-          serverLabel: $('#cg-server-label')?.value.trim() || '',
-          extraLabel: $('#cg-extra-label')?.value.trim() || '',
-          defaultCheckSku: $('#cg-check-sku')?.value.trim() || '',
-          customerNoFormat: $('#cg-format')?.value || 'id_only',
-          helperText: $('#cg-helper').value.trim(),
-          thumbnail: $('#cg-thumb').value.trim(),
-        }),
-      });
+      const payload = {
+        name: $('#cg-name').value.trim(),
+        inputMode: rawMode === 'via_login' ? 'via_login' : 'id_server',
+        publisher: $('#cg-publisher').value.trim() || 'Non-Digiflazz',
+        idLabel: $('#cg-id-label').value.trim(),
+        serverLabel: $('#cg-server-label')?.value.trim() || '',
+        extraLabel: $('#cg-extra-label')?.value.trim() || '',
+        defaultCheckSku: $('#cg-check-sku')?.value.trim() || '',
+        customerNoFormat: $('#cg-format')?.value || 'id_only',
+        helperText: $('#cg-helper').value.trim(),
+        thumbnail: $('#cg-thumb').value.trim(),
+      };
+      const res = await apiFetch(
+        editId ? `/api/admin/games/${encodeURIComponent(editId)}` : '/api/admin/games',
+        {
+          method: editId ? 'PATCH' : 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
       if (res.data?.ok) {
-        showToast('Kategori game Non-Digiflazz ditambahkan!');
-        addCustomGameForm.reset();
+        showToast(editId ? 'Kategori game berhasil diperbarui!' : 'Kategori game ditambahkan!');
+        resetCustomGameForm();
         await loadConfigAndStore();
         await loadAdminProducts();
+        renderCustomGamesAdminList();
       } else {
-        showToast(res.data?.error || 'Gagal menambah kategori game', 'err');
+        showToast(res.data?.error || 'Gagal menyimpan kategori game', 'err');
       }
     });
   }
+
+  $('#fs-admin-game')?.addEventListener('change', (e) => {
+    populateFlashSaleProductSelect(e.target.value);
+  });
+  $$('.btn-fs-duration').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const hrs = Number(btn.dataset.hours || 24);
+      const target = new Date(Date.now() + hrs * 3600 * 1000);
+      if ($('#fs-admin-ends-at')) {
+        $('#fs-admin-ends-at').value = toLocalDatetimeInputValue(target.toISOString());
+      }
+    });
+  });
+  $('#btn-save-flashsale-meta')?.addEventListener('click', async () => {
+    const cur = state.config?.flashSaleConfig || { enabled: false, endsAt: '', items: [] };
+    const rawDt = $('#fs-admin-ends-at')?.value || '';
+    const endsAt = rawDt ? new Date(rawDt).toISOString() : '';
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        flashSaleConfig: {
+          ...cur,
+          enabled: Boolean($('#fs-admin-enabled')?.checked),
+          endsAt,
+        },
+      }),
+    });
+    if (res.data?.ok) {
+      showToast('Status & durasi Flash Sale disimpan!');
+      await loadConfigAndStore();
+      renderAdminFlashSaleTab();
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan Flash Sale', 'err');
+    }
+  });
+  $('#admin-add-flashsale-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const gameId = $('#fs-admin-game')?.value || '';
+    const sku = $('#fs-admin-product')?.value || '';
+    const flashPrice = Math.round(Number($('#fs-admin-price')?.value || 0));
+    const stock = Math.max(1, Math.round(Number($('#fs-admin-stock')?.value || 25)));
+    if (!sku || flashPrice < 100) {
+      showToast('Pilih produk dan masukkan harga Flash Sale yang valid.', 'err');
+      return;
+    }
+    const cur = state.config?.flashSaleConfig || { enabled: false, endsAt: '', items: [] };
+    const items = [...(cur.items || []).filter((x) => x.sku !== sku), { sku, gameId, flashPrice, stock }];
+    const rawDt = $('#fs-admin-ends-at')?.value || '';
+    const endsAt = rawDt
+      ? new Date(rawDt).toISOString()
+      : cur.endsAt || new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+    const enabled = $('#fs-admin-enabled')?.checked || !cur.items?.length ? true : Boolean(cur.enabled);
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        flashSaleConfig: { enabled, endsAt, items },
+      }),
+    });
+    if (res.data?.ok) {
+      showToast('Produk ditambahkan ke Flash Sale!');
+      if ($('#fs-admin-price')) $('#fs-admin-price').value = '';
+      await loadConfigAndStore();
+      renderAdminFlashSaleTab();
+    } else {
+      showToast(res.data?.error || 'Gagal menambahkan ke Flash Sale', 'err');
+    }
+  });
   $('#order-product-search').addEventListener('input', renderOrderProducts);
 
   const btnInvBack = $('#btn-inv-back');

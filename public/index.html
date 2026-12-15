@@ -283,8 +283,9 @@
               </button>
 
               <div class="field" style="margin-top: 12px;">
-                <label for="order-contact">No. WhatsApp / Email <span class="opt">Opsional</span></label>
+                <label for="order-contact">No. WhatsApp <span id="order-contact-badge" class="opt">Opsional</span></label>
                 <input type="text" id="order-contact" placeholder="Contoh: 081234567890" />
+                <small id="order-contact-hint" style="display:none;color:var(--accent);margin-top:4px;">Wajib diisi untuk pengiriman notifikasi WhatsApp otomatis (Order Manual / Gift Skin / Vilog).</small>
               </div>
 
               <div class="field" style="margin-top: 10px;">
@@ -796,6 +797,7 @@
               <button type="button" class="subtab-btn" data-admintab="appearance">🎨 Tampilan &amp; Telegram</button>
 
               <div class="admin-nav-group">Pengaturan Produk</div>
+              <button type="button" class="subtab-btn" data-admintab="manualcatalog">🗂️ Kategori &amp; Produk Manual</button>
               <button type="button" class="subtab-btn" data-admintab="checkid">🎮 Cek ID Game</button>
 
               <div class="admin-nav-group">Pesanan / Orderan</div>
@@ -810,6 +812,7 @@
 
               <div class="admin-nav-group">Addon</div>
               <button type="button" class="subtab-btn" data-admintab="promos">🎟️ Voucher / Promo</button>
+              <button type="button" class="subtab-btn" data-admintab="flashsale">⚡ Flash Sale</button>
             </div>
           </aside>
 
@@ -853,11 +856,10 @@
           <div class="panel">
             <div class="prod-header-bar">
               <div>
-                <h3 style="margin:0;">Produk</h3>
+                <h3 style="margin:0;">Produk Digiflazz &amp; Margin</h3>
                 <span id="admin-prod-count" class="muted" style="font-size:0.8rem;">0 produk</span>
               </div>
               <div class="btn-group">
-                <button type="button" id="btn-toggle-add-prod-drawer" class="btn btn-secondary btn-sm">+ Tambah</button>
                 <button type="button" id="btn-sync-pricelist" class="btn btn-primary btn-sm">
                   Sync Digiflazz
                 </button>
@@ -883,162 +885,15 @@
               <button type="submit" class="btn btn-secondary">Simpan Margin</button>
             </form>
 
-            <!-- Modal Popup Tambah Produk & Kategori Game -->
-            <div id="admin-add-prod-modal" class="modal-backdrop" hidden>
-              <div class="modal-card admin-modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-add-modal-title">
-                <div class="modal-header">
-                  <h3 id="admin-add-modal-title" style="margin:0;">Tambah Produk</h3>
-                  <button type="button" id="btn-close-add-prod-modal" class="modal-close" aria-label="Tutup">&times;</button>
-                </div>
-                <div class="admin-modal-tabs">
-                  <button type="button" class="admin-mtab active" data-mtab="product">+ Tambah Produk Manual</button>
-                  <button type="button" class="admin-mtab" data-mtab="game">+ Tambah Kategori Game</button>
-                </div>
-                <div class="modal-body admin-modal-body">
-                  <!-- Tab A: Tambah Produk Manual -->
-                  <div id="admin-mtab-product" class="admin-mtab-panel active">
-                    <form id="add-manual-product-form" class="form-grid">
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="new-prod-game">Game / Kategori *</label>
-                          <select id="new-prod-game" required></select>
-                        </div>
-                        <div class="field">
-                          <label for="new-prod-sku">Kode SKU Unik *</label>
-                          <input type="text" id="new-prod-sku" placeholder="Contoh: joki-mythic-1" required />
-                        </div>
-                      </div>
-                      <div class="field">
-                        <label for="new-prod-name">Nama Produk *</label>
-                        <input type="text" id="new-prod-name" placeholder="Contoh: Joki 1 Bintang / Skin Epic" required />
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="new-prod-base">Harga Modal (Rp)</label>
-                          <input type="number" id="new-prod-base" min="0" value="0" />
-                        </div>
-                        <div class="field">
-                          <label for="new-prod-sell">Harga Jual (Rp) *</label>
-                          <input type="number" id="new-prod-sell" min="100" placeholder="Contoh: 15000" required />
-                        </div>
-                      </div>
-                      <div class="field">
-                        <label for="new-prod-img">Foto Produk (URL atau Upload)</label>
-                        <input type="text" id="new-prod-img" placeholder="https://... (opsional)" />
-                        <input type="file" id="new-prod-img-file" accept="image/jpeg,image/png,image/webp" style="margin-top:6px;" />
-                      </div>
-                      <div class="admin-modal-footer">
-                        <button type="button" class="btn btn-secondary btn-cancel-add-modal">Batal</button>
-                        <button type="submit" class="btn btn-primary">Simpan Produk</button>
-                      </div>
-                    </form>
-                  </div>
+            <!-- Modal Popup dipindahkan ke luar tab agar dapat dipakai langsung dari tab Kategori & Produk Manual -->
 
-                  <!-- Tab B: Tambah Kategori Game & Label Formulir -->
-                  <div id="admin-mtab-game" class="admin-mtab-panel">
-                    <form id="add-custom-game-form" class="form-grid">
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="cg-name">Nama Kategori Game *</label>
-                          <input type="text" id="cg-name" placeholder="Contoh: Mobile Legends (Via Login)" required />
-                        </div>
-                        <div class="field">
-                          <label for="cg-mode">Tipe Formulir</label>
-                          <select id="cg-mode">
-                            <option value="via_login">Via Login (Email &amp; Password)</option>
-                            <option value="id_server">Manual (ID / Username / Server)</option>
-                            <option value="id_digiflazz">Otomatis Cek Digiflazz (Format ID)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="cg-input-count">Jumlah Kolom Isian</label>
-                          <select id="cg-input-count">
-                            <option value="1">1 Isian (Input 1 saja)</option>
-                            <option value="2" selected>2 Isian (Input 1 &amp; 2)</option>
-                            <option value="3">3 Isian (Input 1, 2 &amp; 3)</option>
-                          </select>
-                        </div>
-                        <div class="field">
-                          <label for="cg-id-preset">Preset Label Kolom 1</label>
-                          <select id="cg-id-preset">
-                            <option value="User ID">User ID</option>
-                            <option value="Username">Username</option>
-                            <option value="Email / Akun Login" selected>Email / Akun Login</option>
-                            <option value="Nomor HP / WhatsApp">Nomor HP / WhatsApp</option>
-                            <option value="ID Akun">ID Akun</option>
-                            <option value="Custom">Custom (Ketik Sendiri)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="cg-id-label">Label Input 1 (Tampil ke Buyer)</label>
-                          <input type="text" id="cg-id-label" placeholder="Contoh: User ID / Username / Email" value="Email / Akun Login" />
-                        </div>
-                        <div class="field" id="cg-server-wrap">
-                          <label for="cg-server-label">Label Input 2 / Server <span class="opt">Opsional</span></label>
-                          <input type="text" id="cg-server-label" placeholder="Zone / Server ID (kosongkan jika 1 kolom)" />
-                        </div>
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field" id="cg-extra-wrap" hidden>
-                          <label for="cg-extra-label">Label Input 3 <span class="opt">Opsional</span></label>
-                          <input type="text" id="cg-extra-label" placeholder="Contoh: Nama Hero / Login Via / Catatan" />
-                        </div>
-                        <div class="field">
-                          <label for="cg-publisher">Publisher / Kategori</label>
-                          <input type="text" id="cg-publisher" placeholder="Contoh: Moonton / MOBA" value="Non-Digiflazz" />
-                        </div>
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="cg-check-sku">SKU Cek ID Digiflazz <span class="opt">Opsional</span></label>
-                          <input type="text" id="cg-check-sku" placeholder="Contoh: mlcekk / ffcek" />
-                        </div>
-                        <div class="field">
-                          <label for="cg-format">Format customer_no Digiflazz</label>
-                          <select id="cg-format">
-                            <option value="id_only">ID Saja (id_only)</option>
-                            <option value="concat">ID + Server digabung (concat)</option>
-                            <option value="pipe">ID | Server (pipe)</option>
-                          </select>
-                        </div>
-                      </div>
-                      <div class="form-row-2">
-                        <div class="field">
-                          <label for="cg-thumb">URL Cover Game <span class="opt">Opsional</span></label>
-                          <input type="text" id="cg-thumb" placeholder="/images/games/mobile-legends.jpg" />
-                        </div>
-                        <div class="field">
-                          <label for="cg-helper">Info Proses / Garansi</label>
-                          <input type="text" id="cg-helper" placeholder="Proses 20-60 Menit • Legal 100%" />
-                        </div>
-                      </div>
-                      <div class="admin-modal-footer">
-                        <button type="button" class="btn btn-secondary btn-cancel-add-modal">Batal</button>
-                        <button type="submit" class="btn btn-primary">Simpan Kategori Game</button>
-                      </div>
-                    </form>
-                    <div id="admin-custom-games-list" style="margin-top:14px;"></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Filter & Search Bar ala POS/Katalog Modern -->
+            <!-- Filter & Search Bar ala POS/Katalog Modern (Khusus Digiflazz) -->
             <div class="prod-toolbar">
               <div class="prod-search-wrap">
-                <input type="text" id="admin-prod-filter" placeholder="🔍 Cari nama produk, SKU, atau game..." />
+                <input type="text" id="admin-prod-filter" placeholder="🔍 Cari nama produk, SKU, atau game Digiflazz..." />
               </div>
               <select id="admin-prod-game-filter" style="max-width:210px;">
                 <option value="ALL">Semua Game / Kategori</option>
-              </select>
-              <select id="admin-prod-provider-filter" style="max-width:175px;">
-                <option value="ALL">Semua Tipe</option>
-                <option value="MANUAL">Khusus Manual</option>
-                <option value="DIGIFLAZZ">Digiflazz</option>
               </select>
             </div>
 
@@ -1059,6 +914,206 @@
                 </thead>
                 <tbody id="admin-products-tbody"></tbody>
               </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab: Kategori & Produk Manual -->
+        <div id="admintab-manualcatalog" class="admintab-panel">
+          <div class="panel">
+            <div class="prod-header-bar">
+              <div>
+                <h3 style="margin:0;">Kelola Kategori Game</h3>
+                <span class="muted" style="font-size:0.8rem;">Tambah atau perbarui kategori game custom (Non-Digiflazz) dan kategori hasil sinkronisasi Digiflazz.</span>
+              </div>
+              <button type="button" id="btn-open-add-category-modal" class="btn btn-primary btn-sm">+ Tambah Kategori Game</button>
+            </div>
+            <div id="admin-custom-games-list" style="margin-top:12px;"></div>
+          </div>
+
+          <div class="panel">
+            <div class="prod-header-bar">
+              <div>
+                <h3 style="margin:0;">Produk Manual (Gift Skin / Vilog / Joki)</h3>
+                <span id="admin-manual-prod-count" class="muted" style="font-size:0.8rem;">0 produk manual</span>
+              </div>
+              <button type="button" id="btn-toggle-add-prod-drawer" class="btn btn-primary btn-sm">+ Tambah Produk Manual</button>
+            </div>
+
+            <div class="prod-toolbar" style="margin-top:12px;">
+              <div class="prod-search-wrap">
+                <input type="text" id="manual-prod-filter" placeholder="🔍 Cari nama produk manual, SKU, atau game..." />
+              </div>
+              <select id="manual-prod-game-filter" style="max-width:220px;">
+                <option value="ALL">Semua Kategori</option>
+              </select>
+            </div>
+
+            <div class="table-wrap" style="margin-top: 12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>SKU</th>
+                    <th>Nama Produk</th>
+                    <th>Kategori / Game</th>
+                    <th>Harga Modal</th>
+                    <th>Harga Jual</th>
+                    <th>Margin</th>
+                    <th>Diskon (Rp)</th>
+                    <th>Status</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-manual-products-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Modal Popup Tambah / Edit Produk Manual & Kategori Game -->
+        <div id="admin-add-prod-modal" class="modal-backdrop" hidden>
+          <div class="modal-card admin-modal-card" role="dialog" aria-modal="true" aria-labelledby="admin-add-modal-title">
+            <div class="modal-header">
+              <h3 id="admin-add-modal-title" style="margin:0;">Tambah Produk Manual</h3>
+              <button type="button" id="btn-close-add-prod-modal" class="modal-close" aria-label="Tutup">&times;</button>
+            </div>
+            <div class="admin-modal-tabs">
+              <button type="button" class="admin-mtab active" data-mtab="product">+ Tambah Produk Manual</button>
+              <button type="button" class="admin-mtab" data-mtab="game">+ Tambah / Edit Kategori Game</button>
+            </div>
+            <div class="modal-body admin-modal-body">
+              <!-- Tab A: Tambah Produk Manual -->
+              <div id="admin-mtab-product" class="admin-mtab-panel active">
+                <form id="add-manual-product-form" class="form-grid">
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="new-prod-game">Game / Kategori *</label>
+                      <select id="new-prod-game" required></select>
+                    </div>
+                    <div class="field">
+                      <label for="new-prod-sku">Kode SKU Unik *</label>
+                      <input type="text" id="new-prod-sku" placeholder="Contoh: joki-mythic-1" required />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="new-prod-name">Nama Produk *</label>
+                    <input type="text" id="new-prod-name" placeholder="Contoh: Joki 1 Bintang / Skin Epic" required />
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="new-prod-base">Harga Modal (Rp)</label>
+                      <input type="number" id="new-prod-base" min="0" value="0" />
+                    </div>
+                    <div class="field">
+                      <label for="new-prod-sell">Harga Jual (Rp) *</label>
+                      <input type="number" id="new-prod-sell" min="100" placeholder="Contoh: 15000" required />
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="new-prod-img">Foto Produk (URL atau Upload)</label>
+                    <input type="text" id="new-prod-img" placeholder="https://... (opsional)" />
+                    <input type="file" id="new-prod-img-file" accept="image/jpeg,image/png,image/webp" style="margin-top:6px;" />
+                  </div>
+                  <div class="admin-modal-footer">
+                    <button type="button" class="btn btn-secondary btn-cancel-add-modal">Batal</button>
+                    <button type="submit" class="btn btn-primary">Simpan Produk</button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Tab B: Tambah / Edit Kategori Game & Label Formulir -->
+              <div id="admin-mtab-game" class="admin-mtab-panel">
+                <form id="add-custom-game-form" class="form-grid">
+                  <input type="hidden" id="cg-edit-id" value="" />
+                  <div id="cg-edit-banner" class="alert-banner info" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;" hidden>
+                    <span>✏️ Mode Edit Kategori: <strong id="cg-edit-name-label">-</strong></span>
+                    <button type="button" id="btn-cancel-edit-cg" class="btn btn-secondary btn-xs">Batal Edit</button>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="cg-name">Nama Kategori Game *</label>
+                      <input type="text" id="cg-name" placeholder="Contoh: Mobile Legends (Via Login)" required />
+                    </div>
+                    <div class="field">
+                      <label for="cg-mode">Tipe Formulir</label>
+                      <select id="cg-mode">
+                        <option value="via_login">Via Login (Email &amp; Password)</option>
+                        <option value="id_server">Manual (ID / Username / Server)</option>
+                        <option value="id_digiflazz">Otomatis Cek Digiflazz (Format ID)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="cg-input-count">Jumlah Kolom Isian</label>
+                      <select id="cg-input-count">
+                        <option value="1">1 Isian (Input 1 saja)</option>
+                        <option value="2" selected>2 Isian (Input 1 &amp; 2)</option>
+                        <option value="3">3 Isian (Input 1, 2 &amp; 3)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="cg-id-preset">Preset Label Kolom 1</label>
+                      <select id="cg-id-preset">
+                        <option value="User ID">User ID</option>
+                        <option value="Username">Username</option>
+                        <option value="Email / Akun Login" selected>Email / Akun Login</option>
+                        <option value="Nomor HP / WhatsApp">Nomor HP / WhatsApp</option>
+                        <option value="ID Akun">ID Akun</option>
+                        <option value="Custom">Custom (Ketik Sendiri)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="cg-id-label">Label Input 1 (Tampil ke Buyer)</label>
+                      <input type="text" id="cg-id-label" placeholder="Contoh: User ID / Username / Email" value="Email / Akun Login" />
+                    </div>
+                    <div class="field" id="cg-server-wrap">
+                      <label for="cg-server-label">Label Input 2 / Server <span class="opt">Opsional</span></label>
+                      <input type="text" id="cg-server-label" placeholder="Zone / Server ID (kosongkan jika 1 kolom)" />
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field" id="cg-extra-wrap" hidden>
+                      <label for="cg-extra-label">Label Input 3 <span class="opt">Opsional</span></label>
+                      <input type="text" id="cg-extra-label" placeholder="Contoh: Nama Hero / Login Via / Catatan" />
+                    </div>
+                    <div class="field">
+                      <label for="cg-publisher">Publisher / Kategori</label>
+                      <input type="text" id="cg-publisher" placeholder="Contoh: Moonton / MOBA" value="Non-Digiflazz" />
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="cg-check-sku">SKU Cek ID Digiflazz <span class="opt">Opsional</span></label>
+                      <input type="text" id="cg-check-sku" placeholder="Contoh: mlcekk / ffcek" />
+                    </div>
+                    <div class="field">
+                      <label for="cg-format">Format customer_no Digiflazz</label>
+                      <select id="cg-format">
+                        <option value="id_only">ID Saja (id_only)</option>
+                        <option value="concat">ID + Server digabung (concat)</option>
+                        <option value="pipe">ID | Server (pipe)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="cg-thumb">URL Cover Game <span class="opt">Opsional</span></label>
+                      <input type="text" id="cg-thumb" placeholder="/images/games/mobile-legends.jpg" />
+                    </div>
+                    <div class="field">
+                      <label for="cg-helper">Info Proses / Garansi</label>
+                      <input type="text" id="cg-helper" placeholder="Proses 20-60 Menit • Legal 100%" />
+                    </div>
+                  </div>
+                  <div class="admin-modal-footer">
+                    <button type="button" class="btn btn-secondary btn-cancel-add-modal">Batal</button>
+                    <button type="submit" id="cg-submit-btn" class="btn btn-primary">Simpan Kategori Game</button>
+                  </div>
+                </form>
+              </div>
             </div>
           </div>
         </div>
@@ -1586,6 +1641,82 @@
                   </tr>
                 </thead>
                 <tbody id="admin-promos-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin Tab: Flash Sale -->
+        <div id="admintab-flashsale" class="admintab-panel">
+          <div class="panel">
+            <h3>Pengaturan Flash Sale</h3>
+            <p class="panel-subtitle">Atur status, durasi hitung mundur, kategori/game, produk, dan harga promo Flash Sale yang tampil di beranda serta otomatis berlaku saat checkout.</p>
+            <div class="form-grid" style="margin-top:14px;">
+              <div class="form-row-2" style="align-items:end;">
+                <div class="field">
+                  <label class="checkbox-row" style="margin:0;">
+                    <input type="checkbox" id="fs-admin-enabled" />
+                    <span>Aktifkan Flash Sale di Beranda &amp; Checkout</span>
+                  </label>
+                </div>
+                <div class="field">
+                  <label for="fs-admin-ends-at">Berakhir Pada (Tanggal &amp; Jam)</label>
+                  <input type="datetime-local" id="fs-admin-ends-at" />
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <span style="font-size:0.82rem;color:var(--text-muted);">Set Durasi Cepat:</span>
+                <button type="button" class="btn btn-secondary btn-xs btn-fs-duration" data-hours="6">+6 Jam</button>
+                <button type="button" class="btn btn-secondary btn-xs btn-fs-duration" data-hours="12">+12 Jam</button>
+                <button type="button" class="btn btn-secondary btn-xs btn-fs-duration" data-hours="24">+24 Jam</button>
+                <button type="button" class="btn btn-secondary btn-xs btn-fs-duration" data-hours="48">+48 Jam</button>
+                <button type="button" id="btn-save-flashsale-meta" class="btn btn-primary btn-xs" style="margin-left:auto;">Simpan Status &amp; Durasi</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <h3>Tambah Produk ke Flash Sale</h3>
+            <form id="admin-add-flashsale-form" class="stack-form" style="margin-top:14px;">
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="fs-admin-game">Pilih Kategori / Game</label>
+                  <select id="fs-admin-game" required></select>
+                </div>
+                <div class="field">
+                  <label for="fs-admin-product">Pilih Produk</label>
+                  <select id="fs-admin-product" required></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="fs-admin-price">Harga Flash Sale (Rp)</label>
+                  <input type="number" id="fs-admin-price" min="100" placeholder="Contoh: 18500" required />
+                </div>
+                <div class="field">
+                  <label for="fs-admin-stock">Stok Promo Ditampilkan</label>
+                  <input type="number" id="fs-admin-stock" min="1" value="25" required />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">+ Tambah ke Daftar Flash Sale</button>
+            </form>
+          </div>
+
+          <div class="panel">
+            <h3>Daftar Produk Flash Sale Aktif</h3>
+            <div class="table-wrap" style="margin-top:12px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Game / Kategori</th>
+                    <th>Produk &amp; SKU</th>
+                    <th>Harga Normal</th>
+                    <th>Harga Flash Sale</th>
+                    <th>Stok</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-flashsale-tbody"></tbody>
               </table>
             </div>
           </div>
