@@ -90,6 +90,7 @@ async function apiFetch(url, options = {}) {
     ...(options.headers || {}),
   };
   const res = await fetch(url, {
+    cache: 'no-store',
     ...options,
     headers,
   });
@@ -2084,6 +2085,9 @@ function renderAdminFlashSaleTab() {
         body: JSON.stringify({ flashSaleConfig: next }),
       });
       if (res.data?.ok) {
+        if (state.config) state.config.flashSaleConfig = next;
+        renderAdminFlashSaleTab();
+        renderFlashSaleSection();
         showToast('Produk dihapus dari Flash Sale.');
         await loadConfigAndStore();
         renderAdminFlashSaleTab();
@@ -4037,17 +4041,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const cur = state.config?.flashSaleConfig || { enabled: false, endsAt: '', items: [] };
     const rawDt = $('#fs-admin-ends-at')?.value || '';
     const endsAt = rawDt ? new Date(rawDt).toISOString() : '';
+    const nextFs = {
+      ...cur,
+      enabled: Boolean($('#fs-admin-enabled')?.checked),
+      endsAt,
+    };
     const res = await apiFetch('/api/config', {
       method: 'POST',
       body: JSON.stringify({
-        flashSaleConfig: {
-          ...cur,
-          enabled: Boolean($('#fs-admin-enabled')?.checked),
-          endsAt,
-        },
+        flashSaleConfig: nextFs,
       }),
     });
     if (res.data?.ok) {
+      if (state.config) state.config.flashSaleConfig = nextFs;
+      renderAdminFlashSaleTab();
+      renderFlashSaleSection();
       showToast('Status & durasi Flash Sale disimpan!');
       await loadConfigAndStore();
       renderAdminFlashSaleTab();
@@ -4072,13 +4080,17 @@ document.addEventListener('DOMContentLoaded', () => {
       ? new Date(rawDt).toISOString()
       : cur.endsAt || new Date(Date.now() + 24 * 3600 * 1000).toISOString();
     const enabled = $('#fs-admin-enabled')?.checked || !cur.items?.length ? true : Boolean(cur.enabled);
+    const nextFs = { enabled, endsAt, items };
     const res = await apiFetch('/api/config', {
       method: 'POST',
       body: JSON.stringify({
-        flashSaleConfig: { enabled, endsAt, items },
+        flashSaleConfig: nextFs,
       }),
     });
     if (res.data?.ok) {
+      if (state.config) state.config.flashSaleConfig = nextFs;
+      renderAdminFlashSaleTab();
+      renderFlashSaleSection();
       showToast('Produk ditambahkan ke Flash Sale!');
       if ($('#fs-admin-price')) $('#fs-admin-price').value = '';
       await loadConfigAndStore();
