@@ -1600,15 +1600,33 @@ app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, re
 });
 
 // --- Admin: Kelola Produk (Edit Harga/Nama/Foto Produk Digiflazz & Tambah Produk Manual) ---
+function normalizeDropdownConfig(raw = {}) {
+  const toArr = (v) =>
+    Array.isArray(v)
+      ? v.map((x) => String(x || '').trim()).filter(Boolean)
+      : String(v || '')
+          .split(/\r?\n/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+  return {
+    label1: String(raw?.label1 || '').trim(),
+    options1: toArr(raw?.options1),
+    label2: String(raw?.label2 || '').trim(),
+    options2: toArr(raw?.options2),
+  };
+}
+
 app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
   const [cfg, rawProducts] = await Promise.all([getConfig(), listAllProducts()]);
   const discMap = cfg.productDiscounts || {};
+  const ddMap = cfg.productDropdowns || {};
   const products = rawProducts.map((p) => ({
     ...p,
     sell_price: p.is_custom_price
       ? Number(p.sell_price)
       : calculateSellingPrice(p.base_price, cfg),
     discount_amount: Math.max(0, Number(discMap[p.sku_code] || 0)),
+    dropdownConfig: ddMap[p.sku_code] || null,
   }));
   res.json({ ok: true, products });
 });
@@ -1640,6 +1658,14 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
       image_url: image_url || '',
       is_active: is_active !== false,
     });
+    if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
+      const dd = normalizeDropdownConfig(req.body.dropdownConfig);
+      if (dd.options1.length > 0 || dd.options2.length > 0) {
+        const cfg = await getConfig();
+        const nextDd = { ...(cfg.productDropdowns || {}), [created.sku_code]: dd };
+        await saveConfig({ productDropdowns: nextDd });
+      }
+    }
     return res.status(201).json({ ok: true, product: created });
   } catch (err) {
     return res.status(400).json({
@@ -1662,6 +1688,17 @@ app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
       if (amt > 0) nextDiscounts[updated.sku_code] = amt;
       else delete nextDiscounts[updated.sku_code];
       await saveConfig({ productDiscounts: nextDiscounts });
+    }
+    if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
+      const cfg = await getConfig();
+      const nextDd = { ...(cfg.productDropdowns || {}) };
+      const dd = normalizeDropdownConfig(req.body.dropdownConfig);
+      if (dd.options1.length > 0 || dd.options2.length > 0) {
+        nextDd[updated.sku_code] = dd;
+      } else {
+        delete nextDd[updated.sku_code];
+      }
+      await saveConfig({ productDropdowns: nextDd });
     }
     return res.json({ ok: true, product: updated });
   } catch (err) {
@@ -2199,6 +2236,10 @@ function getAllGamesMerged(dbGames = []) {
       helperText: f.helperText !== undefined ? f.helperText : bg.helperText,
       customerNoFormat: f.customerNoFormat || bg.customerNoFormat,
       defaultCheckSku: f.defaultCheckSku !== undefined ? f.defaultCheckSku : bg.defaultCheckSku,
+      dropdownLabel: f.dropdownLabel || '',
+      dropdownOptions: Array.isArray(f.dropdownOptions) ? f.dropdownOptions : [],
+      dropdown2Label: f.dropdown2Label || '',
+      dropdown2Options: Array.isArray(f.dropdown2Options) ? f.dropdown2Options : [],
     };
   });
   const customGames = (dbGames || [])
@@ -2238,6 +2279,10 @@ function getAllGamesMerged(dbGames = []) {
         helperText: f.helperText || '',
         customerNoFormat: f.customerNoFormat || (f.needsServer ? 'concat' : 'id_only'),
         defaultCheckSku: f.defaultCheckSku || '',
+        dropdownLabel: f.dropdownLabel || '',
+        dropdownOptions: Array.isArray(f.dropdownOptions) ? f.dropdownOptions : [],
+        dropdown2Label: f.dropdown2Label || '',
+        dropdown2Options: Array.isArray(f.dropdown2Options) ? f.dropdown2Options : [],
       };
     });
   return [...baseCatalog, ...customGames];
@@ -2254,6 +2299,7 @@ app.get('/api/store/games', async (req, res) => {
   const isAdmin = isValidAdminRequest(req, cfg);
   const discountPct = isAdmin ? 0 : getBuyerMembershipDiscount(buyer, cfg);
   const productDiscounts = cfg.productDiscounts || {};
+  const productDropdowns = cfg.productDropdowns || {};
   const fsState = getActiveFlashSaleMap(cfg);
   const prepaidList = Array.isArray(cached?.data) ? cached.data : [];
   const dbThumbMap = new Map((dbGames || []).map((g) => [g.id, g.thumbnail || '']));
@@ -2323,6 +2369,7 @@ app.get('/api/store/games', async (req, res) => {
           discount_amount: effectiveDisc,
           isFlashSale,
           flashSaleStock,
+          dropdownConfig: productDropdowns[p.buyer_sku_code] || null,
           isAdminCostPrice: isAdmin,
           is_active: isActive,
           unlimited_stock: Boolean(p.unlimited_stock),
@@ -2369,6 +2416,7 @@ app.get('/api/store/games', async (req, res) => {
           discount_amount: mSell < mOrig ? mOrig - mSell : mDisc,
           isFlashSale: mIsFlashSale,
           flashSaleStock: mFsStock,
+          dropdownConfig: productDropdowns[mp.sku_code] || null,
           isAdminCostPrice: isAdmin,
           is_active: Boolean(mp.is_active),
           unlimited_stock: true,
@@ -2959,7 +3007,11 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
-    const extraInput = String(req.body?.extraInput || '').trim();
+    const extraInputRaw = String(req.body?.extraInput || '').trim();
+    const dd1 = String(req.body?.dropdown1Value || '').trim();
+    const dd2 = String(req.body?.dropdown2Value || '').trim();
+    const extraParts = [dd1, dd2, extraInputRaw].filter(Boolean);
+    const extraInput = extraParts.join(' | ');
     if (game?.needsExtra && !extraInput) {
       return res.status(400).json({
         ok: false,
@@ -3807,6 +3859,10 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
       thumbnail,
       defaultCheckSku,
       customerNoFormat,
+      dropdownLabel,
+      dropdownOptions,
+      dropdown2Label,
+      dropdown2Options,
     } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ ok: false, error: 'Nama game wajib diisi.' });
@@ -3830,6 +3886,10 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
       thumbnail,
       defaultCheckSku,
       customerNoFormat,
+      dropdownLabel,
+      dropdownOptions,
+      dropdown2Label,
+      dropdown2Options,
     });
     return res.status(201).json({ ok: true, game });
   } catch (err) {

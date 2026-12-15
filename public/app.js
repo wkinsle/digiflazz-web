@@ -814,6 +814,7 @@ function openGameOrder(gameId) {
   $('#order-product-search').value = '';
 
   syncManualOrderContactRequirement();
+  syncOrderDropdowns();
   renderOrderProducts();
   updateCheckoutSummary();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -911,17 +912,54 @@ function renderOrderProducts() {
       if (!prod) return;
       state.selectedProduct = prod;
       syncManualOrderContactRequirement();
+      syncOrderDropdowns();
       renderOrderProducts();
       updateCheckoutSummary();
     });
   });
 }
 
+function syncOrderDropdowns() {
+  const g = state.selectedGame;
+  const p = state.selectedProduct;
+  const pdd = p?.dropdownConfig || {};
+  const opt1 = Array.isArray(pdd.options1) && pdd.options1.length
+    ? pdd.options1
+    : Array.isArray(g?.dropdownOptions) ? g.dropdownOptions : [];
+  const lbl1 = (Array.isArray(pdd.options1) && pdd.options1.length ? pdd.label1 : '') || g?.dropdownLabel || 'Pilih Variasi';
+
+  const opt2 = Array.isArray(pdd.options2) && pdd.options2.length
+    ? pdd.options2
+    : Array.isArray(g?.dropdown2Options) ? g.dropdown2Options : [];
+  const lbl2 = (Array.isArray(pdd.options2) && pdd.options2.length ? pdd.label2 : '') || g?.dropdown2Label || 'Pilih Opsi';
+
+  const f1 = $('#order-dropdown1-field');
+  const s1 = $('#order-dropdown1-select');
+  const l1 = $('#order-dropdown1-label');
+  if (f1 && s1) {
+    f1.hidden = opt1.length === 0;
+    if (l1) l1.textContent = lbl1;
+    s1.innerHTML = opt1.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+  }
+
+  const f2 = $('#order-dropdown2-field');
+  const s2 = $('#order-dropdown2-select');
+  const l2 = $('#order-dropdown2-label');
+  if (f2 && s2) {
+    f2.hidden = opt2.length === 0;
+    if (l2) l2.textContent = lbl2;
+    s2.innerHTML = opt2.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+  }
+}
+
 function updateCheckoutSummary() {
   const g = state.selectedGame;
   const userId = $('#order-user-id').value.trim();
   const zoneId = getZoneValue();
-  const target = zoneId ? `${userId} (${zoneId})` : userId || '-';
+  const dd1 = !$('#order-dropdown1-field')?.hidden ? ($('#order-dropdown1-select')?.value || '').trim() : '';
+  const dd2 = !$('#order-dropdown2-field')?.hidden ? ($('#order-dropdown2-select')?.value || '').trim() : '';
+  const baseTarget = zoneId ? `${userId} (${zoneId})` : userId || '-';
+  const target = [baseTarget, dd1, dd2].filter((x) => x && x !== '-').join(' • ') || '-';
 
   $('#sum-game').textContent = g ? g.shortName : '-';
   $('#sum-product').textContent = state.selectedProduct
@@ -1266,6 +1304,8 @@ async function handleSubmitOrder() {
       zoneId: getZoneValue(),
       loginPassword: $('#order-login-password')?.value || '',
       extraInput: $('#order-extra-input')?.value.trim() || '',
+      dropdown1Value: !$('#order-dropdown1-field')?.hidden ? ($('#order-dropdown1-select')?.value || '').trim() : '',
+      dropdown2Value: !$('#order-dropdown2-field')?.hidden ? ($('#order-dropdown2-select')?.value || '').trim() : '',
       promoCode: state.appliedPromo?.sku === p.buyer_sku_code ? state.appliedPromo.code : '',
       paymentMethod: state.selectedPayment,
       buyerContact: $('#order-contact').value.trim(),
@@ -1953,6 +1993,10 @@ function openEditCustomGameForm(g) {
   if ($('#cg-format')) $('#cg-format').value = g.customerNoFormat || 'id_only';
   if ($('#cg-thumb')) $('#cg-thumb').value = g.thumbnail || '';
   if ($('#cg-helper')) $('#cg-helper').value = g.helperText || '';
+  if ($('#cg-dd1-label')) $('#cg-dd1-label').value = g.dropdownLabel || '';
+  if ($('#cg-dd1-options')) $('#cg-dd1-options').value = Array.isArray(g.dropdownOptions) ? g.dropdownOptions.join('\n') : '';
+  if ($('#cg-dd2-label')) $('#cg-dd2-label').value = g.dropdown2Label || '';
+  if ($('#cg-dd2-options')) $('#cg-dd2-options').value = Array.isArray(g.dropdown2Options) ? g.dropdown2Options.join('\n') : '';
 }
 
 function renderCustomGamesAdminList() {
@@ -2229,6 +2273,7 @@ function renderProductRowsAndBind(tbody, list) {
           <td>
             <div class="btn-group">
               <button type="button" class="btn btn-primary btn-xs btn-save-prod" data-id="${escapeHtml(p.id)}">Simpan</button>
+              ${isManual ? `<button type="button" class="btn btn-secondary btn-xs btn-prod-dd" data-id="${escapeHtml(p.id)}" title="Atur Opsi Dropdown">📋 Dropdown${(p.dropdownConfig?.options1?.length || p.dropdownConfig?.options2?.length) ? ` (${(p.dropdownConfig?.options1?.length || 0) + (p.dropdownConfig?.options2?.length || 0)})` : ''}</button>` : ''}
               ${isManual ? `<button type="button" class="btn btn-ghost btn-xs btn-del-prod" data-id="${escapeHtml(p.id)}">Hapus</button>` : ''}
             </div>
           </td>
@@ -2275,6 +2320,21 @@ function renderProductRowsAndBind(tbody, list) {
       } else {
         showToast(r.data?.error || 'Gagal menyimpan produk', 'err');
       }
+    });
+  });
+
+  tbody.querySelectorAll('.btn-prod-dd').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const prod = (state.adminProducts || []).find((x) => x.id === btn.dataset.id);
+      if (!prod) return;
+      const dd = prod.dropdownConfig || {};
+      if ($('#pdd-prod-id')) $('#pdd-prod-id').value = prod.id;
+      if ($('#pdd-prod-name')) $('#pdd-prod-name').textContent = prod.name;
+      if ($('#pdd-label1')) $('#pdd-label1').value = dd.label1 || '';
+      if ($('#pdd-options1')) $('#pdd-options1').value = Array.isArray(dd.options1) ? dd.options1.join('\n') : '';
+      if ($('#pdd-label2')) $('#pdd-label2').value = dd.label2 || '';
+      if ($('#pdd-options2')) $('#pdd-options2').value = Array.isArray(dd.options2) ? dd.options2.join('\n') : '';
+      if ($('#admin-prod-dd-modal')) $('#admin-prod-dd-modal').hidden = false;
     });
   });
 
@@ -3922,6 +3982,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('#order-extra-input').addEventListener('input', updateCheckoutSummary);
   }
   $('#order-zone-select').addEventListener('change', updateCheckoutSummary);
+  $('#order-dropdown1-select')?.addEventListener('change', updateCheckoutSummary);
+  $('#order-dropdown2-select')?.addEventListener('change', updateCheckoutSummary);
 
   const ptGameFilter = $('#pt-game-filter');
   if (ptGameFilter) ptGameFilter.addEventListener('change', renderPublicPriceTable);
@@ -4006,6 +4068,10 @@ document.addEventListener('DOMContentLoaded', () => {
         customerNoFormat: $('#cg-format')?.value || 'id_only',
         helperText: $('#cg-helper').value.trim(),
         thumbnail: $('#cg-thumb').value.trim(),
+        dropdownLabel: $('#cg-dd1-label')?.value.trim() || '',
+        dropdownOptions: $('#cg-dd1-options')?.value || '',
+        dropdown2Label: $('#cg-dd2-label')?.value.trim() || '',
+        dropdown2Options: $('#cg-dd2-options')?.value || '',
       };
       const res = await apiFetch(
         editId ? `/api/admin/games/${encodeURIComponent(editId)}` : '/api/admin/games',
@@ -4539,6 +4605,12 @@ document.addEventListener('DOMContentLoaded', () => {
           base_price: Number($('#new-prod-base').value || 0),
           sell_price: Number($('#new-prod-sell').value || 0),
           image_url: $('#new-prod-img').value.trim(),
+          dropdownConfig: {
+            label1: $('#new-prod-dd1-label')?.value.trim() || '',
+            options1: $('#new-prod-dd1-options')?.value || '',
+            label2: $('#new-prod-dd2-label')?.value.trim() || '',
+            options2: $('#new-prod-dd2-options')?.value || '',
+          },
         }),
       });
       if (res.data?.ok) {
@@ -4551,6 +4623,40 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  const pddModal = $('#admin-prod-dd-modal');
+  const closePddModal = () => {
+    if (pddModal) pddModal.hidden = true;
+  };
+  $('#btn-close-pdd-modal')?.addEventListener('click', closePddModal);
+  $('#btn-cancel-pdd-modal')?.addEventListener('click', closePddModal);
+  pddModal?.addEventListener('click', (e) => {
+    if (e.target === pddModal) closePddModal();
+  });
+  $('#admin-prod-dd-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('#pdd-prod-id')?.value || '';
+    if (!id) return;
+    const res = await apiFetch(`/api/admin/products/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        dropdownConfig: {
+          label1: $('#pdd-label1')?.value.trim() || '',
+          options1: $('#pdd-options1')?.value || '',
+          label2: $('#pdd-label2')?.value.trim() || '',
+          options2: $('#pdd-options2')?.value || '',
+        },
+      }),
+    });
+    if (res.data?.ok) {
+      closePddModal();
+      showToast('Dropdown produk berhasil disimpan!');
+      await loadAdminCachedPricelist();
+      await loadConfigAndStore();
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan dropdown produk', 'err');
+    }
+  });
 
   $('#margin-form').addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -85,6 +85,11 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig._flashSaleConfig === 'object'
         ? saved.membershipConfig._flashSaleConfig
         : { enabled: false, endsAt: '', items: [] },
+    productDropdowns:
+      saved.membershipConfig?._productDropdowns &&
+      typeof saved.membershipConfig._productDropdowns === 'object'
+        ? saved.membershipConfig._productDropdowns
+        : {},
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -130,6 +135,10 @@ async function saveConfig(partial) {
       merged.flashSaleConfig && typeof merged.flashSaleConfig === 'object'
         ? merged.flashSaleConfig
         : { enabled: false, endsAt: '', items: [] },
+    _productDropdowns:
+      merged.productDropdowns && typeof merged.productDropdowns === 'object'
+        ? merged.productDropdowns
+        : {},
   };
 
   const saved = await prisma.appConfig.upsert({
@@ -1312,6 +1321,16 @@ async function redeemGiftCardAtomic({ code, buyerId, buyerUsername }) {
   });
 }
 
+function normalizeDropdownOptions(val) {
+  if (Array.isArray(val)) {
+    return val.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  return String(val || '')
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
 // --- Custom Non-Digiflazz Games ---
 async function createCustomGame({
   id,
@@ -1327,6 +1346,10 @@ async function createCustomGame({
   thumbnail = '',
   defaultCheckSku = '',
   customerNoFormat = '',
+  dropdownLabel = '',
+  dropdownOptions = [],
+  dropdown2Label = '',
+  dropdown2Options = [],
 }) {
   const cleanId = String(id || '')
     .trim()
@@ -1357,6 +1380,10 @@ async function createCustomGame({
     helperText: String(helperText || '').trim(),
     defaultCheckSku: cleanCheckSku,
     customerNoFormat: cleanFmt,
+    dropdownLabel: String(dropdownLabel || '').trim(),
+    dropdownOptions: normalizeDropdownOptions(dropdownOptions),
+    dropdown2Label: String(dropdown2Label || '').trim(),
+    dropdown2Options: normalizeDropdownOptions(dropdown2Options),
   };
 
   return prisma.game.create({
@@ -1404,6 +1431,10 @@ async function updateCustomGame(id, patch = {}) {
     helperText: patch.helperText !== undefined ? String(patch.helperText).trim() : String(prev.helperText || ''),
     defaultCheckSku: cleanCheckSku,
     customerNoFormat: cleanFmt,
+    dropdownLabel: patch.dropdownLabel !== undefined ? String(patch.dropdownLabel || '').trim() : String(prev.dropdownLabel || ''),
+    dropdownOptions: patch.dropdownOptions !== undefined ? normalizeDropdownOptions(patch.dropdownOptions) : normalizeDropdownOptions(prev.dropdownOptions),
+    dropdown2Label: patch.dropdown2Label !== undefined ? String(patch.dropdown2Label || '').trim() : String(prev.dropdown2Label || ''),
+    dropdown2Options: patch.dropdown2Options !== undefined ? normalizeDropdownOptions(patch.dropdown2Options) : normalizeDropdownOptions(prev.dropdown2Options),
   };
 
   const nextThumb =
