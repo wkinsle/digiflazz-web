@@ -689,18 +689,21 @@ async function syncPendingPaidTransactions(txs, cfg) {
           (data.sn && data.sn !== tx.sn) ||
           nextStatus !== tx.status
         ) {
-          await updateTransactionRecord(tx.provider_ref_id, {
-            flow_status: nextFlowStatus,
-            status: nextStatus,
-            order_status: mappedOrderStatus,
-            rc: data.rc || tx.rc,
-            message: data.message || tx.message,
-            sn: data.sn || tx.sn,
-            buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
-            completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
-            raw: upstream.json,
+          const guard = await prisma.transaction.updateMany({
+            where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PROCESSING' },
+            data: {
+              flow_status: nextFlowStatus,
+              status: nextStatus,
+              order_status: mappedOrderStatus,
+              rc: data.rc || tx.rc,
+              message: data.message || tx.message,
+              sn: data.sn || tx.sn,
+              buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+              completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
+              raw: upstream.json,
+            },
           });
-          if (mappedOrderStatus === 'FAILED') {
+          if (guard.count > 0 && mappedOrderStatus === 'FAILED') {
             await refundBuyerOrderIfEligible(
               tx.provider_ref_id,
               data.message || nextStatus
@@ -3991,7 +3994,7 @@ app.post('/api/transaction/status', async (req, res) => {
       });
     }
 
-    if (flowSt === 'PAID' || flowSt === 'REFUNDED') {
+    if (flowSt !== 'PROCESSING') {
       return res.json({
         ok: true,
         transaction: isAdmin ? tx : sanitizeTxForBuyer(tx),
@@ -4038,19 +4041,23 @@ app.post('/api/transaction/status', async (req, res) => {
           ? 'FAILED'
           : tx.flow_status;
 
-    let updatedTx = await updateTransactionRecord(tx.provider_ref_id, {
-      flow_status: nextFlowStatus,
-      status: nextStatus,
-      order_status: mappedOrderStatus,
-      rc: data.rc || tx.rc,
-      message: data.message || tx.message,
-      sn: data.sn || tx.sn,
-      buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
-      completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
-      raw: upstream.json,
+    const guard = await prisma.transaction.updateMany({
+      where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PROCESSING' },
+      data: {
+        flow_status: nextFlowStatus,
+        status: nextStatus,
+        order_status: mappedOrderStatus,
+        rc: data.rc || tx.rc,
+        message: data.message || tx.message,
+        sn: data.sn || tx.sn,
+        buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+        completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
+        raw: upstream.json,
+      },
     });
+    let updatedTx = await findTransactionByRefId(tx.provider_ref_id);
 
-    if (mappedOrderStatus === 'FAILED' && tx.flow_status !== 'SUCCESS') {
+    if (guard.count > 0 && mappedOrderStatus === 'FAILED') {
       const refundRes = await refundBuyerOrderIfEligible(
         tx.provider_ref_id,
         data.message || nextStatus

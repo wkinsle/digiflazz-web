@@ -249,12 +249,24 @@ async function deductBuyerBalanceIfEnough(id, amount) {
 
 async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh server') {
   return prisma.$transaction(async (tx) => {
+    const alreadyLogged = await tx.auditLog.findFirst({
+      where: {
+        action: 'WALLET_REFUNDED',
+        targetType: 'ORDER',
+        targetId: String(refId),
+      },
+      select: { id: true },
+    });
+    if (alreadyLogged) {
+      return { refunded: false, reason: 'ALREADY_REFUNDED' };
+    }
+
     const updated = await tx.transaction.updateMany({
       where: {
         provider_ref_id: String(refId),
         payment_status: 'PAID',
         user_id: { not: null },
-        flow_status: { not: 'REFUNDED' },
+        flow_status: { in: ['PAID', 'PROCESSING', 'FAILED'] },
       },
       data: {
         flow_status: 'REFUNDED',
