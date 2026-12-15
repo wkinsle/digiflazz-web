@@ -926,7 +926,11 @@ async function getOrderProofRaw(refId) {
 }
 
 async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername, ipAddress }) {
-  if (bankMutationRef && !String(bankMutationRef).startsWith('ADMIN-ACC-')) {
+  if (
+    bankMutationRef &&
+    !String(bankMutationRef).startsWith('ADMIN-ACC-') &&
+    !String(bankMutationRef).startsWith('MUSE-WA-')
+  ) {
     const dup = await prisma.transaction.findUnique({ where: { bank_mutation_ref: bankMutationRef } });
     if (dup) return { error: 'DUPLICATE_MUTATION' };
   }
@@ -975,13 +979,16 @@ async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername
   });
 }
 
-async function adminRejectPaymentAtomic({ refId, reason, adminUsername, ipAddress }) {
+async function adminRejectPaymentAtomic({ refId, reason, adminUsername, ipAddress, allowPaid = false }) {
   return prisma.$transaction(async (tx) => {
     const order = await tx.transaction.findFirst({
       where: { OR: [{ provider_ref_id: refId }, { invoice_number: refId }] },
     });
     if (!order) return { error: 'NOT_FOUND' };
-    if (!['PENDING_PAYMENT', 'PAYMENT_UPLOADED'].includes(order.flow_status)) {
+    const allowed = allowPaid
+      ? ['PENDING_PAYMENT', 'PAYMENT_UPLOADED', 'PAID']
+      : ['PENDING_PAYMENT', 'PAYMENT_UPLOADED'];
+    if (!allowed.includes(order.flow_status)) {
       return { error: 'INVALID_STATUS', status: order.flow_status };
     }
 
@@ -989,7 +996,7 @@ async function adminRejectPaymentAtomic({ refId, reason, adminUsername, ipAddres
       where: { id: order.id, flow_status: order.flow_status },
       data: {
         flow_status: 'REJECTED',
-        payment_status: 'EXPIRED',
+        payment_status: order.payment_status === 'PAID' ? 'PAID' : 'EXPIRED',
         order_status: 'FAILED',
         reject_reason: reason || 'Pembayaran ditolak oleh Admin',
         verified_by: adminUsername || 'admin',

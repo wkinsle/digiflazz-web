@@ -3791,6 +3791,161 @@ app.post('/api/admin/orders/:refId/reject', requireAdminToken, async (req, res) 
   return res.json({ ok: true, message: 'Pembayaran ditolak.', transaction: rej.order });
 });
 
+// --- Muse WhatsApp Bot Integration: ACC / TOLAK Order ---
+function requireMuseApiKey(req, res, next) {
+  const expected = String(process.env.MUSE_API_KEY || '').trim();
+  if (!expected) {
+    return res.status(503).json({ ok: false, error: 'MUSE_API_KEY belum dikonfigurasi di server.' });
+  }
+  const auth = String(req.get('authorization') || '').trim();
+  const token = auth.toLowerCase().startsWith('bearer ') ? auth.slice(7).trim() : '';
+  const a = Buffer.from(token);
+  const b = Buffer.from(expected);
+  if (!token || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ ok: false, error: 'Unauthorized: API key Muse tidak valid.' });
+  }
+  return next();
+}
+
+app.post('/api/admin/orders/:ref_id/acc', requireMuseApiKey, async (req, res) => {
+  try {
+    const refId = String(req.params.ref_id || req.body?.ref_id || '').trim();
+    const actor = String(req.body?.actor || 'admin_whatsapp').trim();
+    const timestamp = String(req.body?.timestamp || new Date().toISOString()).trim();
+    const followNickname = String(req.body?.followNickname || req.body?.follow_nickname || '').trim();
+
+    if (!refId) {
+      return res.status(400).json({ ok: false, error: 'ref_id wajib diisi.' });
+    }
+    const existing = await findTransactionByRefId(refId);
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+
+    const curFlow = String(existing.flow_status || '').toUpperCase();
+    if (['PROCESSING', 'SUCCESS'].includes(curFlow) || existing.supplier_dispatched) {
+      return res.json({
+        ok: true,
+        ref_id: existing.provider_ref_id,
+        status: 'accepted',
+        alreadyProcessed: true,
+      });
+    }
+    if (!['PENDING_PAYMENT', 'PAYMENT_UPLOADED', 'PAID'].includes(curFlow)) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order sudah berstatus ${curFlow}, tidak bisa di-ACC.`,
+      });
+    }
+
+    const confirmRes = await adminConfirmPaymentAtomic({
+      refId: existing.provider_ref_id,
+      bankMutationRef: `MUSE-WA-${existing.provider_ref_id}`,
+      adminUsername: `${actor} (WhatsApp via Muse)`,
+      ipAddress: req.ip,
+    });
+    if (confirmRes.error) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order gagal dikonfirmasi (status: ${confirmRes.status || confirmRes.error}).`,
+      });
+    }
+
+    const cfg = await getConfig();
+    await dispatchOrderToDigiflazzIdempotent(
+      confirmRes.order.provider_ref_id,
+      cfg,
+      actor,
+      { followNickname, adminConfirmed: true }
+    );
+
+    await createAuditLog({
+      actorRole: 'MUSE_BOT',
+      actorName: actor,
+      action: 'MUSE_WA_ACC',
+      targetType: 'ORDER',
+      targetId: confirmRes.order.provider_ref_id,
+      oldValue: { flow_status: curFlow },
+      newValue: { status: 'accepted', channel: 'WhatsApp via Muse', timestamp, followNickname },
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      ok: true,
+      ref_id: confirmRes.order.provider_ref_id,
+      status: 'accepted',
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal ACC order: ${err.message}` });
+  }
+});
+
+app.post('/api/admin/orders/:ref_id/tolak', requireMuseApiKey, async (req, res) => {
+  try {
+    const refId = String(req.params.ref_id || req.body?.ref_id || '').trim();
+    const actor = String(req.body?.actor || 'admin_whatsapp').trim();
+    const timestamp = String(req.body?.timestamp || new Date().toISOString()).trim();
+    const reason = String(req.body?.reason || 'Ditolak Admin via WhatsApp (Muse)').trim();
+
+    if (!refId) {
+      return res.status(400).json({ ok: false, error: 'ref_id wajib diisi.' });
+    }
+    const existing = await findTransactionByRefId(refId);
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+
+    const curFlow = String(existing.flow_status || '').toUpperCase();
+    if (curFlow === 'REJECTED') {
+      return res.json({
+        ok: true,
+        ref_id: existing.provider_ref_id,
+        status: 'rejected',
+        alreadyProcessed: true,
+      });
+    }
+    if (!['PENDING_PAYMENT', 'PAYMENT_UPLOADED', 'PAID'].includes(curFlow)) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order sudah berstatus ${curFlow}, tidak bisa ditolak.`,
+      });
+    }
+
+    const rej = await adminRejectPaymentAtomic({
+      refId: existing.provider_ref_id,
+      reason,
+      adminUsername: `${actor} (WhatsApp via Muse)`,
+      ipAddress: req.ip,
+      allowPaid: true,
+    });
+    if (rej.error) {
+      return res.status(409).json({
+        ok: false,
+        error: `Order gagal ditolak (status: ${rej.status || rej.error}).`,
+      });
+    }
+
+    await createAuditLog({
+      actorRole: 'MUSE_BOT',
+      actorName: actor,
+      action: 'MUSE_WA_TOLAK',
+      targetType: 'ORDER',
+      targetId: existing.provider_ref_id,
+      oldValue: { flow_status: curFlow },
+      newValue: { status: 'rejected', channel: 'WhatsApp via Muse', timestamp, reason },
+      ipAddress: req.ip,
+    });
+
+    return res.json({
+      ok: true,
+      ref_id: existing.provider_ref_id,
+      status: 'rejected',
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal menolak order: ${err.message}` });
+  }
+});
+
 app.get('/api/admin/audit-logs', requireAdminToken, async (_req, res) => {
   const logs = await listAuditLogs();
   return res.json({ ok: true, logs });
