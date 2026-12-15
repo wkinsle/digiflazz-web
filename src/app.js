@@ -2757,6 +2757,27 @@ function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
 }
 
 async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'system', opts = {}) {
+  const existingTx = await findTransactionByRefId(refId);
+  if (!existingTx) {
+    return { skipped: true, reason: 'Order tidak ditemukan.' };
+  }
+  const dbProdPre = await findProductBySku(existingTx.buyer_sku_code);
+  const isManualPre =
+    (dbProdPre && dbProdPre.provider_type === 'MANUAL') ||
+    Boolean(existingTx.raw?.orderFormMeta?.isManualOrder || existingTx.raw?.loginVault);
+  if (isManualPre && !opts?.adminConfirmed) {
+    const updatedWaiting = await updateTransactionRecord(refId, {
+      flow_status: 'PAID',
+      order_status: 'WAITING',
+      status: 'Dibayar — Menunggu Proses Admin (Manual)',
+      message: 'Pembayaran diterima. Menunggu Admin input nickname follow & memproses order.',
+    });
+    await sendTelegramAlert(
+      `📦 <b>ORDER MANUAL BARU (SUDAH DIBAYAR)!</b>\nInvoice: <code>${refId}</code>\nProduk: ${existingTx.product_name}\nTujuan: <code>${existingTx.target_account}</code>\nWA Konsumen: <code>${existingTx.buyerContact || '-'}</code>\nHarga: Rp ${Number(existingTx.amount || 0).toLocaleString('id-ID')}\n\n👉 Buka Dashboard Admin > Deposit & Verifikasi untuk isi nickname & klik Proses.`
+    );
+    return { ok: true, pendingAdminManual: true, transaction: updatedWaiting };
+  }
+
   const locked = await acquireSupplierDispatchLock(refId);
   if (!locked) {
     return { skipped: true, reason: 'Order sudah diproses atau status bukan PAID (Idempotency guard).' };
@@ -3601,7 +3622,7 @@ app.post('/api/admin/orders/:refId/confirm', requireAdminToken, async (req, res)
       confirmRes.order.provider_ref_id,
       cfg,
       req.admin.username,
-      { followNickname }
+      { followNickname, adminConfirmed: true }
     );
 
     const waInfo = dispatched?.waNotif?.ok

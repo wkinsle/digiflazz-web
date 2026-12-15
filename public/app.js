@@ -3079,7 +3079,7 @@ async function renderAdminManualOrders() {
   const list = (state.transactions || []).filter((t) =>
     ['PENDING_PAYMENT', 'PAYMENT_UPLOADED', 'PAID', 'FAILED'].includes(t.flow_status)
   );
-  const waitingCount = list.filter((t) => t.flow_status === 'PAYMENT_UPLOADED').length;
+  const waitingCount = list.filter((t) => ['PAYMENT_UPLOADED', 'PAID'].includes(t.flow_status)).length;
   const badge = $('#admin-pending-badge');
   if (badge) {
     badge.hidden = waitingCount === 0;
@@ -3105,13 +3105,13 @@ async function renderAdminManualOrders() {
         </td>
         <td>
           ${
-            ['PAYMENT_UPLOADED', 'PENDING_PAYMENT'].includes(t.flow_status)
+            ['PAYMENT_UPLOADED', 'PENDING_PAYMENT', 'PAID'].includes(t.flow_status)
               ? `<div style="display:flex;flex-direction:column;gap:4px;">
-                  <input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi (opsional)" style="padding:4px 8px;font-size:0.78rem;" />
+                  ${t.flow_status !== 'PAID' ? `<input type="text" class="mutasi-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="No. Ref Mutasi (opsional)" style="padding:4px 8px;font-size:0.78rem;" />` : ''}
                   ${!t.hasLoginVault ? `<input type="text" class="follow-nick-input" data-ref="${escapeHtml(t.ref_id)}" placeholder="Nickname follow kembali (Gift Skin)" style="padding:4px 8px;font-size:0.78rem;" />` : ''}
                   <div class="btn-group">
-                    <button type="button" class="btn btn-primary btn-xs btn-confirm-manual" data-ref="${escapeHtml(t.ref_id)}">Konfirmasi &amp; Proses</button>
-                    <button type="button" class="btn btn-ghost btn-xs btn-reject-manual" data-ref="${escapeHtml(t.ref_id)}">Tolak</button>
+                    <button type="button" class="btn btn-primary btn-xs btn-confirm-manual" data-ref="${escapeHtml(t.ref_id)}">${t.flow_status === 'PAID' ? 'Proses &amp; Kirim WA' : 'Konfirmasi &amp; Proses'}</button>
+                    ${t.flow_status !== 'PAID' ? `<button type="button" class="btn btn-ghost btn-xs btn-reject-manual" data-ref="${escapeHtml(t.ref_id)}">Tolak</button>` : ''}
                   </div>
                 </div>`
               : '-'

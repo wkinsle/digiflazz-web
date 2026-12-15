@@ -847,24 +847,29 @@ async function getOrderProofRaw(refId) {
 }
 
 async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername, ipAddress }) {
-  const dup = await prisma.transaction.findUnique({ where: { bank_mutation_ref: bankMutationRef } });
-  if (dup) return { error: 'DUPLICATE_MUTATION' };
+  if (bankMutationRef && !String(bankMutationRef).startsWith('ADMIN-ACC-')) {
+    const dup = await prisma.transaction.findUnique({ where: { bank_mutation_ref: bankMutationRef } });
+    if (dup) return { error: 'DUPLICATE_MUTATION' };
+  }
 
   return prisma.$transaction(async (tx) => {
     const order = await tx.transaction.findFirst({
       where: { OR: [{ provider_ref_id: refId }, { invoice_number: refId }] },
     });
     if (!order) return { error: 'NOT_FOUND' };
-    if (order.flow_status !== 'PAYMENT_UPLOADED') {
+    if (order.flow_status === 'PAID' && !order.supplier_dispatched) {
+      return { order: formatTransactionRecord(order) };
+    }
+    if (!['PAYMENT_UPLOADED', 'PENDING_PAYMENT'].includes(order.flow_status)) {
       return { error: 'INVALID_STATUS', status: order.flow_status };
     }
 
     const res = await tx.transaction.updateMany({
-      where: { id: order.id, flow_status: 'PAYMENT_UPLOADED' },
+      where: { id: order.id, flow_status: order.flow_status },
       data: {
         flow_status: 'PAID',
         payment_status: 'PAID',
-        bank_mutation_ref: bankMutationRef,
+        bank_mutation_ref: bankMutationRef || null,
         verified_by: adminUsername || 'admin',
         verified_at: new Date(),
         paid_at: new Date(),
@@ -880,8 +885,8 @@ async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername
         action: 'PAYMENT_CONFIRMED',
         targetType: 'ORDER',
         targetId: order.provider_ref_id,
-        oldValue: { flow_status: 'PAYMENT_UPLOADED' },
-        newValue: { flow_status: 'PAID', bank_mutation_ref: bankMutationRef },
+        oldValue: { flow_status: order.flow_status },
+        newValue: { flow_status: 'PAID', bank_mutation_ref: bankMutationRef || null },
         ipAddress: ipAddress || null,
       },
     });
