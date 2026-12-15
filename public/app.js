@@ -2333,6 +2333,8 @@ function renderProductRowsAndBind(tbody, list) {
       const dd = prod.dropdownConfig || {};
       if ($('#pdd-prod-id')) $('#pdd-prod-id').value = prod.id;
       if ($('#pdd-prod-name')) $('#pdd-prod-name').textContent = prod.name;
+      if ($('#pdd-akun')) $('#pdd-akun').value = dd.akun || '';
+      if ($('#pdd-diamond')) $('#pdd-diamond').value = dd.diamond > 0 ? String(dd.diamond) : '';
       if ($('#pdd-label1')) $('#pdd-label1').value = dd.label1 || '';
       if ($('#pdd-options1')) $('#pdd-options1').value = Array.isArray(dd.options1) ? dd.options1.join('\n') : '';
       if ($('#pdd-label2')) $('#pdd-label2').value = dd.label2 || '';
@@ -4644,6 +4646,8 @@ document.addEventListener('DOMContentLoaded', () => {
       method: 'PATCH',
       body: JSON.stringify({
         dropdownConfig: {
+          akun: $('#pdd-akun')?.value.trim() || '',
+          diamond: Math.max(0, Math.round(Number($('#pdd-diamond')?.value || 0))),
           label1: $('#pdd-label1')?.value.trim() || '',
           options1: $('#pdd-options1')?.value || '',
           label2: $('#pdd-label2')?.value.trim() || '',

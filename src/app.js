@@ -1607,7 +1607,9 @@ app.post('/api/admin/sheets/test', requireAdminToken, async (_req, res) => {
       payment_method: 'QRIS',
       base_price: 74900,
       total_transfer: 80000,
-      status: 'Tes Koneksi Berhasil',
+      akun: 'Van',
+      diamond: 749,
+      status: 'Lunas',
       raw: {
         orderFormMeta: {
           gameName: 'Mobile Legends (Gift Skin)',
@@ -1630,7 +1632,12 @@ app.post('/api/admin/sheets/test', requireAdminToken, async (_req, res) => {
         : `Gagal kirim ke Google Sheets (${r.error || `HTTP ${r.status}`}).`,
     });
   }
-  return res.json({ ok: true, message: 'Baris tes berhasil dikirim ke Google Spreadsheet!' });
+  return res.json({
+    ok: true,
+    message: r.data?.note
+      ? `Berhasil! (${r.data.note})`
+      : 'Baris tes berhasil dikirim ke Google Spreadsheet!',
+  });
 });
 
 app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, res) => {
@@ -1658,6 +1665,8 @@ function normalizeDropdownConfig(raw = {}) {
     options1: toArr(raw?.options1),
     label2: String(raw?.label2 || '').trim(),
     options2: toArr(raw?.options2),
+    akun: String(raw?.akun || '').trim(),
+    diamond: Math.max(0, Math.round(Number(raw?.diamond || 0))),
   };
 }
 
@@ -1705,7 +1714,7 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
     });
     if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
       const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0) {
+      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0) {
         const cfg = await getConfig();
         const nextDd = { ...(cfg.productDropdowns || {}), [created.sku_code]: dd };
         await saveConfig({ productDropdowns: nextDd });
@@ -1738,7 +1747,7 @@ app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
       const cfg = await getConfig();
       const nextDd = { ...(cfg.productDropdowns || {}) };
       const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0) {
+      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0) {
         nextDd[updated.sku_code] = dd;
       } else {
         delete nextDd[updated.sku_code];

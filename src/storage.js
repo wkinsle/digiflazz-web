@@ -535,6 +535,11 @@ async function sendManualOrderToGoogleSheets(tx, eventName = 'MANUAL_ORDER', fol
       return { ok: false, skipped: true };
     }
     const meta = tx?.raw?.orderFormMeta || {};
+    const prodDd = cfg.productDropdowns?.[tx?.buyer_sku_code] || {};
+    const followClean = String(followNickname || tx?.raw?.followNickname || '').trim();
+    const akunVal = String(tx?.akun || prodDd.akun || '').trim();
+    const dmNum = Math.round(Number(tx?.diamond || prodDd.diamond || 0));
+
     const isPaidOrDone =
       tx?.payment_status === 'PAID' ||
       ['PAID', 'PROCESSING', 'SUCCESS'].includes(String(tx?.flow_status || '').toUpperCase()) ||
@@ -557,7 +562,9 @@ async function sendManualOrderToGoogleSheets(tx, eventName = 'MANUAL_ORDER', fol
       zone_id: meta.zoneId || '',
       nickname: tx?.verifiedNickname || meta.nickname || '',
       variasi: meta.extraInput || '',
-      follow_nickname: String(followNickname || tx?.raw?.followNickname || '').trim(),
+      follow_nickname: followClean,
+      ...(akunVal ? { akun: akunVal } : {}),
+      ...(dmNum > 0 ? { diamond: dmNum } : {}),
       whatsapp: tx?.buyerContact || '',
       buyer_username: tx?.buyerUsername || '',
       metode_bayar: tx?.payment_method || '',
@@ -572,7 +579,14 @@ async function sendManualOrderToGoogleSheets(tx, eventName = 'MANUAL_ORDER', fol
       body: JSON.stringify(payload),
     });
     const text = await res.text().catch(() => '');
-    return { ok: res.ok, status: res.status, body: text.slice(0, 200) };
+    let parsed = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch {}
+    if (parsed?.note) {
+      console.log(`[GoogleSheets] ${payload.ref_id} -> ${parsed.note}`);
+    }
+    return { ok: res.ok && parsed?.ok !== false, status: res.status, data: parsed, body: text.slice(0, 200) };
   } catch (err) {
     return { ok: false, error: err.message };
   }

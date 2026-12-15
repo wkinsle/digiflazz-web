@@ -1175,7 +1175,27 @@
             </div>
             <form id="admin-prod-dd-form" class="modal-body admin-modal-body form-grid">
               <input type="hidden" id="pdd-prod-id" value="" />
-              <p class="panel-subtitle" style="margin:0 0 8px;">Tambahkan 1 atau 2 dropdown yang otomatis muncul ketika buyer memilih produk ini. Ketik/paste 1 pilihan per baris (tekan Enter ke bawah).</p>
+              <p class="panel-subtitle" style="margin:0 0 8px;">Tambahkan 1 atau 2 dropdown yang otomatis muncul ketika buyer memilih produk ini, serta atur akun penjual &amp; jumlah diamond untuk pencatatan otomatis ke Google Sheets.</p>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="pdd-akun">Akun Penjual Default (Google Sheets) <span class="opt">Opsional</span></label>
+                  <select id="pdd-akun">
+                    <option value="">(Otomatis dari Follow Nickname)</option>
+                    <option value="Bingkong">Bingkong</option>
+                    <option value="Quenitoj">Quenitoj</option>
+                    <option value="Scared">Scared</option>
+                    <option value="Aerichandesu">Aerichandesu</option>
+                    <option value="Valter">Valter</option>
+                    <option value="Van">Van</option>
+                    <option value="WOOLWICH">WOOLWICH</option>
+                    <option value="いちご">いちご</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="pdd-diamond">Jumlah Diamond (DM) <span class="opt">Opsional</span></label>
+                  <input type="number" id="pdd-diamond" min="0" placeholder="Contoh: 749" />
+                </div>
+              </div>
               <div class="form-row-2">
                 <div class="field">
                   <label for="pdd-label1">Label Dropdown 1</label>
