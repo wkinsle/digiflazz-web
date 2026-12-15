@@ -3420,7 +3420,10 @@ async function loadAdminBuyers() {
           (b) => `
       <tr>
         <td>${escapeHtml(b.name)}</td>
-        <td><code>@${escapeHtml(b.username)}</code></td>
+        <td>
+          <code>@${escapeHtml(b.username)}</code>
+          ${b.isBanned ? `<br><span class="status-tag gagal" style="font-size:0.68rem;">BANNED</span>${b.banInfo?.reason ? `<br><small style="color:#f87171;">${escapeHtml(b.banInfo.reason)}</small>` : ''}` : ''}
+        </td>
         <td>${escapeHtml(b.whatsapp || '-')}</td>
         <td>
           <div style="display:flex;gap:6px;align-items:center;">
@@ -3433,10 +3436,13 @@ async function loadAdminBuyers() {
             <button type="button" class="btn btn-primary btn-xs btn-save-tier" data-id="${escapeHtml(b.id)}">Simpan</button>
           </div>
         </td>
-        <td><strong>${formatRp(b.balance)}</strong></td>
+        <td><strong style="${Number(b.balance || 0) < 0 ? 'color:#f87171;' : ''}">${formatRp(b.balance)}</strong></td>
         <td>${new Date(b.createdAt).toLocaleDateString('id-ID')}</td>
         <td>
-          <button type="button" class="btn btn-secondary btn-xs btn-add-bal" data-id="${escapeHtml(b.id)}" data-amt="50000">+ Rp 50rb</button>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-xs btn-adj-bal" data-id="${escapeHtml(b.id)}" data-user="${escapeHtml(b.username)}">± Saldo</button>
+            <button type="button" class="btn ${b.isBanned ? 'btn-primary' : 'btn-danger'} btn-xs btn-ban-buyer" data-id="${escapeHtml(b.id)}" data-user="${escapeHtml(b.username)}" data-banned="${b.isBanned ? '1' : '0'}">${b.isBanned ? '✅ Unban' : '🚫 Ban'}</button>
+          </div>
         </td>
       </tr>`
         )
@@ -3547,20 +3553,52 @@ async function loadAdminBuyers() {
     });
   }
 
-  $$('.btn-add-bal').forEach((btn) => {
+  $$('.btn-adj-bal').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const raw = prompt(`Atur saldo @${btn.dataset.user}\n(Isi angka positif untuk tambah, atau angka negatif untuk minus/penalti, contoh: -50000):`, '50000');
+      if (raw === null) return;
+      const amt = Math.round(Number(raw.replace(/[^\d-]/g, '')));
+      if (!amt || Number.isNaN(amt)) {
+        showToast('Nominal tidak valid.', 'err');
+        return;
+      }
       btn.disabled = true;
       const r = await apiFetch('/api/admin/buyer/adjust-balance', {
         method: 'POST',
-        body: JSON.stringify({ buyerId: btn.dataset.id, amount: Number(btn.dataset.amt) }),
+        body: JSON.stringify({ buyerId: btn.dataset.id, amount: amt }),
       });
       btn.disabled = false;
       if (r.data?.ok) {
-        showToast(`Saldo @${r.data.buyer.username} berhasil ditambah!`);
+        showToast(`Saldo @${r.data.buyer.username} diperbarui (${formatRp(r.data.buyer.balance)})!`);
         await loadAdminBuyers();
         if (state.buyerToken) await loadBuyerProfile();
       } else {
-        showToast(r.data?.error || 'Gagal menambah saldo (pastikan sesi Admin aktif)', 'err');
+        showToast(r.data?.error || 'Gagal mengatur saldo (pastikan sesi Admin aktif)', 'err');
+      }
+    });
+  });
+
+  $$('.btn-ban-buyer').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const isCurrentlyBanned = btn.dataset.banned === '1';
+      let reason = '';
+      if (!isCurrentlyBanned) {
+        reason = prompt(`Alasan BANNED akun @${btn.dataset.user}:`, 'Percobaan eksploitasi / penyalahgunaan sistem');
+        if (reason === null) return;
+      } else {
+        if (!confirm(`Cabut blokir (Unban) akun @${btn.dataset.user}?`)) return;
+      }
+      btn.disabled = true;
+      const r = await apiFetch(`/api/admin/buyers/${encodeURIComponent(btn.dataset.id)}/ban`, {
+        method: 'POST',
+        body: JSON.stringify({ banned: !isCurrentlyBanned, reason }),
+      });
+      btn.disabled = false;
+      if (r.data?.ok) {
+        showToast(r.data.message);
+        await loadAdminBuyers();
+      } else {
+        showToast(r.data?.error || 'Gagal memperbarui status ban', 'err');
       }
     });
   });

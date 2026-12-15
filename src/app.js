@@ -340,7 +340,11 @@ async function getBuyerFromReq(req) {
     ? auth.slice(7).trim()
     : (req.get('x-buyer-token') || '').trim();
   if (!token) return null;
-  return findBuyerByToken(token);
+  const buyer = await findBuyerByToken(token);
+  if (!buyer) return null;
+  const cfg = await getConfig();
+  if (cfg.bannedBuyers?.[buyer.id]) return null;
+  return buyer;
 }
 
 function sanitizeBuyer(b) {
@@ -475,6 +479,15 @@ app.post('/api/buyer/login', async (req, res) => {
     });
   }
 
+  const cfgCheck = await getConfig();
+  const banInfo = cfgCheck.bannedBuyers?.[buyer.id];
+  if (banInfo) {
+    return res.status(403).json({
+      ok: false,
+      error: `Akun Anda diblokir (BANNED) oleh Admin. Alasan: ${banInfo.reason || 'Pelanggaran / Eksploitasi sistem'}.`,
+    });
+  }
+
   const token = buyer.token || crypto.randomBytes(24).toString('hex');
   const upgradedHash =
     buyer.passwordHash.startsWith('$2a$') || buyer.passwordHash.startsWith('$2b$')
@@ -548,11 +561,28 @@ app.post('/api/buyer/google-login', async (req, res) => {
         token: crypto.randomBytes(24).toString('hex'),
       });
     } else {
-      const token = buyer.token || crypto.randomBytes(24).toString('hex');
+      const cfgCheck = await getConfig();
+  const banInfo = cfgCheck.bannedBuyers?.[buyer.id];
+  if (banInfo) {
+    return res.status(403).json({
+      ok: false,
+      error: `Akun Anda diblokir (BANNED) oleh Admin. Alasan: ${banInfo.reason || 'Pelanggaran / Eksploitasi sistem'}.`,
+    });
+  }
+
+  const token = buyer.token || crypto.randomBytes(24).toString('hex');
       buyer = await updateBuyer(buyer.id, {
         googleId: buyer.googleId || googleId,
         email: buyer.email || email,
         token,
+      });
+    }
+
+    const banInfo = cfg.bannedBuyers?.[buyer.id];
+    if (banInfo) {
+      return res.status(403).json({
+        ok: false,
+        error: `Akun Anda diblokir (BANNED) oleh Admin. Alasan: ${banInfo.reason || 'Pelanggaran / Eksploitasi sistem'}.`,
       });
     }
 
@@ -1157,14 +1187,58 @@ app.post('/api/buyer/deposit', async (req, res) => {
 
 // --- Admin: Kelola Buyer & Approve Deposit ---
 app.get('/api/admin/buyers', requireAdminToken, async (_req, res) => {
-  const [rawBuyers, deposits, membershipRequests, giftCards] = await Promise.all([
+  const [cfg, rawBuyers, deposits, membershipRequests, giftCards] = await Promise.all([
+    getConfig(),
     listBuyers(),
     listDeposits(),
     listMembershipRequests(),
     listGiftCards(),
   ]);
-  const buyers = rawBuyers.map(sanitizeBuyer);
+  const bannedMap = cfg.bannedBuyers || {};
+  const buyers = rawBuyers.map((b) => ({
+    ...sanitizeBuyer(b),
+    isBanned: Boolean(bannedMap[b.id]),
+    banInfo: bannedMap[b.id] || null,
+  }));
   res.json({ ok: true, buyers, deposits, membershipRequests, giftCards });
+});
+
+app.post('/api/admin/buyers/:id/ban', requireAdminToken, async (req, res) => {
+  const buyerId = String(req.params.id || '').trim();
+  const banned = Boolean(req.body?.banned);
+  const reason = String(req.body?.reason || 'Percobaan eksploitasi / pelanggaran aturan').trim();
+  const buyer = await prisma.buyer.findUnique({ where: { id: buyerId } });
+  if (!buyer) {
+    return res.status(404).json({ ok: false, error: 'Member tidak ditemukan.' });
+  }
+  const cfg = await getConfig();
+  const nextBanned = { ...(cfg.bannedBuyers || {}) };
+  if (banned) {
+    nextBanned[buyerId] = {
+      reason,
+      bannedAt: new Date().toISOString(),
+      bannedBy: req.admin.username,
+    };
+    await updateBuyer(buyerId, { token: null });
+  } else {
+    delete nextBanned[buyerId];
+  }
+  await saveConfig({ bannedBuyers: nextBanned });
+  await createAuditLog({
+    actorRole: 'ADMIN',
+    actorName: req.admin.username,
+    action: banned ? 'BUYER_BANNED' : 'BUYER_UNBANNED',
+    targetType: 'BUYER',
+    targetId: buyerId,
+    newValue: { username: buyer.username, banned, reason: banned ? reason : null },
+    ipAddress: req.ip,
+  });
+  return res.json({
+    ok: true,
+    message: banned
+      ? `Akun @${buyer.username} berhasil di-BANNED.`
+      : `Akun @${buyer.username} berhasil di-UNBAN.`,
+  });
 });
 
 app.patch('/api/admin/buyers/:id', requireAdminToken, async (req, res) => {
@@ -2595,6 +2669,7 @@ app.get('/api/price-table', async (_req, res) => {
 
 // --- Cek ID & Server Game via Digiflazz API ---
 const checkIdInFlightMap = new Map();
+const statusCheckInFlightMap = new Map();
 
 app.post('/api/game/check-id', async (req, res) => {
   try {
@@ -4022,50 +4097,54 @@ app.post('/api/transaction/status', async (req, res) => {
     }
 
     const txApiKey = tx.testing && cfg.devApiKey ? cfg.devApiKey.trim() : apiKey;
-    const upstream = await createTransaction({
-      username,
-      apiKey: txApiKey,
-      buyer_sku_code: tx.buyer_sku_code,
-      customer_no: tx.customer_no,
-      ref_id: tx.ref_id,
-      testing: Boolean(tx.testing),
-    });
+    const lockKey = tx.provider_ref_id;
+    if (!statusCheckInFlightMap.has(lockKey)) {
+      const p = (async () => {
+        const upstream = await createTransaction({
+          username,
+          apiKey: txApiKey,
+          buyer_sku_code: tx.buyer_sku_code,
+          customer_no: tx.customer_no,
+          ref_id: tx.ref_id,
+          testing: Boolean(tx.testing),
+        });
+        const data = upstream.json?.data || {};
+        const nextStatus = data.status || tx.status;
+        const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
+        const nextFlowStatus =
+          mappedOrderStatus === 'SUCCESS'
+            ? 'SUCCESS'
+            : mappedOrderStatus === 'FAILED'
+              ? 'FAILED'
+              : tx.flow_status;
 
-    const data = upstream.json?.data || {};
-    const nextStatus = data.status || tx.status;
-    const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
-    const nextFlowStatus =
-      mappedOrderStatus === 'SUCCESS'
-        ? 'SUCCESS'
-        : mappedOrderStatus === 'FAILED'
-          ? 'FAILED'
-          : tx.flow_status;
-
-    const guard = await prisma.transaction.updateMany({
-      where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PROCESSING' },
-      data: {
-        flow_status: nextFlowStatus,
-        status: nextStatus,
-        order_status: mappedOrderStatus,
-        rc: data.rc || tx.rc,
-        message: data.message || tx.message,
-        sn: data.sn || tx.sn,
-        buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
-        completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
-        raw: upstream.json,
-      },
-    });
-    let updatedTx = await findTransactionByRefId(tx.provider_ref_id);
-
-    if (guard.count > 0 && mappedOrderStatus === 'FAILED') {
-      const refundRes = await refundBuyerOrderIfEligible(
-        tx.provider_ref_id,
-        data.message || nextStatus
-      );
-      if (refundRes.refunded) {
-        updatedTx = await findTransactionByRefId(tx.provider_ref_id);
-      }
+        const guard = await prisma.transaction.updateMany({
+          where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PROCESSING' },
+          data: {
+            flow_status: nextFlowStatus,
+            status: nextStatus,
+            order_status: mappedOrderStatus,
+            rc: data.rc || tx.rc,
+            message: data.message || tx.message,
+            sn: data.sn || tx.sn,
+            buyer_last_saldo: data.buyer_last_saldo ?? tx.buyer_last_saldo,
+            completed_at: nextFlowStatus === 'SUCCESS' ? new Date() : tx.completed_at,
+            raw: upstream.json,
+          },
+        });
+        if (guard.count > 0 && mappedOrderStatus === 'FAILED') {
+          await refundBuyerOrderIfEligible(
+            tx.provider_ref_id,
+            data.message || nextStatus
+          );
+        }
+        return findTransactionByRefId(tx.provider_ref_id);
+      })().finally(() => {
+        statusCheckInFlightMap.delete(lockKey);
+      });
+      statusCheckInFlightMap.set(lockKey, p);
     }
+    const updatedTx = await statusCheckInFlightMap.get(lockKey);
 
     return res.json({
       ok: true,

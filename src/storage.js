@@ -94,6 +94,11 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig?._sheetsWebhookUrl === 'string'
         ? saved.membershipConfig._sheetsWebhookUrl
         : '',
+    bannedBuyers:
+      saved.membershipConfig?._bannedBuyers &&
+      typeof saved.membershipConfig._bannedBuyers === 'object'
+        ? saved.membershipConfig._bannedBuyers
+        : {},
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -144,6 +149,10 @@ async function saveConfig(partial) {
         ? merged.productDropdowns
         : {},
     _sheetsWebhookUrl: String(merged.sheetsWebhookUrl || '').trim(),
+    _bannedBuyers:
+      merged.bannedBuyers && typeof merged.bannedBuyers === 'object'
+        ? merged.bannedBuyers
+        : {},
   };
 
   const saved = await prisma.appConfig.upsert({
@@ -220,11 +229,12 @@ async function updateBuyer(id, data) {
   return prisma.buyer.update({ where: { id }, data });
 }
 
-async function adjustBuyerBalance(id, delta) {
+async function adjustBuyerBalance(id, delta, { allowNegative = true } = {}) {
   return prisma.$transaction(async (tx) => {
     const buyer = await tx.buyer.findUnique({ where: { id } });
     if (!buyer) return null;
-    const nextBalance = Math.max(0, Number(buyer.balance || 0) + Number(delta || 0));
+    const rawNext = Number(buyer.balance || 0) + Number(delta || 0);
+    const nextBalance = allowNegative ? rawNext : Math.max(0, rawNext);
     return tx.buyer.update({
       where: { id },
       data: { balance: nextBalance },
