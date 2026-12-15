@@ -95,6 +95,9 @@ async function apiFetch(url, options = {}) {
     headers,
   });
   const data = await res.json().catch(() => ({}));
+  if (data?.securityWarning && typeof window.showSecurityWarningModal === 'function') {
+    window.showSecurityWarningModal(data.securityMessage || '');
+  }
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -3917,6 +3920,67 @@ function applyLanguage(lang) {
 
 // --- Event Listeners ---
 document.addEventListener('DOMContentLoaded', () => {
+  // Deteksi Inspect Element / F12 / Eksploitasi (hanya untuk non-Admin)
+  let lastSecAlertAt = 0;
+  let lastSecReportAt = 0;
+  window.showSecurityWarningModal = (customMsg = '', source = 'exploit') => {
+    if (state.adminUnlocked) return;
+    const now = Date.now();
+    if (now - lastSecAlertAt < 4000) return;
+    lastSecAlertAt = now;
+    const modal = $('#security-alert-modal');
+    const msgEl = $('#sec-modal-msg');
+    if (msgEl && customMsg) {
+      msgEl.innerHTML = `<strong>${escapeHtml(customMsg)}</strong>`;
+    } else if (msgEl) {
+      msgEl.innerHTML = '<strong>ID Game, Server, dan aktivitas akun Anda telah dipantau oleh sistem.</strong>';
+    }
+    if (modal) modal.hidden = false;
+    if (state.buyerToken && now - lastSecReportAt > 60000) {
+      lastSecReportAt = now;
+      fetch('/api/security/report-suspicion', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${state.buyerToken}`,
+        },
+        body: JSON.stringify({ source }),
+      }).catch(() => {});
+    }
+  };
+  const closeSecModal = () => {
+    if ($('#security-alert-modal')) $('#security-alert-modal').hidden = true;
+  };
+  $('#btn-close-sec-modal')?.addEventListener('click', closeSecModal);
+  $('#btn-ok-sec-modal')?.addEventListener('click', closeSecModal);
+  document.addEventListener('keydown', (e) => {
+    if (state.adminUnlocked) return;
+    const k = String(e.key || '').toUpperCase();
+    const isF12 = e.key === 'F12' || e.keyCode === 123;
+    const isDevCombo =
+      (e.ctrlKey && e.shiftKey && ['I', 'J', 'C'].includes(k)) ||
+      (e.metaKey && e.altKey && ['I', 'J', 'C'].includes(k)) ||
+      (e.ctrlKey && k === 'U');
+    if (isF12 || isDevCombo) {
+      e.preventDefault();
+      window.showSecurityWarningModal(
+        'Aktivitas Inspect Element / DevTools terdeteksi! ID, Server & akun Anda telah dipantau sistem.',
+        'devtools_shortcut'
+      );
+    }
+  });
+  setInterval(() => {
+    if (state.adminUnlocked) return;
+    const wDiff = window.outerWidth - window.innerWidth;
+    const hDiff = window.outerHeight - window.innerHeight;
+    if (wDiff > 190 || hDiff > 220) {
+      window.showSecurityWarningModal(
+        'DevTools / Inspect Element terdeteksi terbuka! ID, Server & akun Anda telah dipantau sistem.',
+        'devtools_dock'
+      );
+    }
+  }, 2500);
+
   applyTheme(localStorage.getItem('tomsky_theme') || 'dark');
   applyLanguage(localStorage.getItem('tomsky_lang') || 'id');
 

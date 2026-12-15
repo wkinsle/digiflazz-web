@@ -1203,6 +1203,22 @@ app.get('/api/admin/buyers', requireAdminToken, async (_req, res) => {
   res.json({ ok: true, buyers, deposits, membershipRequests, giftCards });
 });
 
+app.post('/api/security/report-suspicion', async (req, res) => {
+  const buyer = await getBuyerFromReq(req);
+  if (!buyer) return res.json({ ok: true });
+  const source = String(req.body?.source || 'devtools').trim();
+  await createAuditLog({
+    actorRole: 'SYSTEM',
+    actorName: buyer.username,
+    action: 'SUSPICIOUS_ACTIVITY',
+    targetType: 'BUYER',
+    targetId: buyer.id,
+    newValue: { source, ip: req.ip },
+    ipAddress: req.ip,
+  }).catch(() => {});
+  return res.json({ ok: true });
+});
+
 app.post('/api/admin/buyers/:id/ban', requireAdminToken, async (req, res) => {
   const buyerId = String(req.params.id || '').trim();
   const banned = Boolean(req.body?.banned);
@@ -2670,6 +2686,7 @@ app.get('/api/price-table', async (_req, res) => {
 // --- Cek ID & Server Game via Digiflazz API ---
 const checkIdInFlightMap = new Map();
 const statusCheckInFlightMap = new Map();
+const statusSpamTracker = new Map();
 
 app.post('/api/game/check-id', async (req, res) => {
   try {
@@ -4070,6 +4087,30 @@ app.post('/api/transaction/status', async (req, res) => {
     }
 
     if (flowSt !== 'PROCESSING') {
+      if (buyer && ['REFUNDED', 'FAILED'].includes(flowSt)) {
+        const spamKey = `${buyer.id}:${tx.provider_ref_id}`;
+        const prev = statusSpamTracker.get(spamKey) || { count: 0, ts: Date.now() };
+        const within = Date.now() - prev.ts < 30000;
+        const nextCount = within ? prev.count + 1 : 1;
+        statusSpamTracker.set(spamKey, { count: nextCount, ts: Date.now() });
+        if (nextCount >= 3) {
+          await createAuditLog({
+            actorRole: 'SYSTEM',
+            actorName: buyer.username,
+            action: 'SUSPICIOUS_ACTIVITY',
+            targetType: 'BUYER',
+            targetId: buyer.id,
+            newValue: { reason: 'Spam Cek Status pada order gagal/refund', refId: tx.provider_ref_id },
+            ipAddress: req.ip,
+          }).catch(() => {});
+          return res.json({
+            ok: true,
+            securityWarning: true,
+            securityMessage: 'Percobaan spam Cek Status terdeteksi! ID, Server & akun Anda dipantau dan saldo akan diminuskan jika mencoba eksploitasi.',
+            transaction: isAdmin ? tx : sanitizeTxForBuyer(tx),
+          });
+        }
+      }
       return res.json({
         ok: true,
         transaction: isAdmin ? tx : sanitizeTxForBuyer(tx),

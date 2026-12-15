@@ -265,9 +265,6 @@
                   <pre id="id-result-raw"></pre>
                 </details>
               </div>
-              <div id="order-security-notice" class="alert-banner warn" style="margin-top:12px;font-size:0.78rem;line-height:1.45;">
-                🛡️ <strong>Sistem Keamanan Aktif:</strong> ID Game, Server, dan seluruh aktivitas transaksi Anda dipantau otomatis oleh sistem. Percobaan <strong>eksploitasi, manipulasi harga, atau spam refund</strong> akan langsung berakibat <strong>pemblokiran akun (BANNED)</strong> dan <strong>saldo akun diminuskan</strong> sesuai kerugian sistem.
-              </div>
             </div>
 
             <div class="panel">
@@ -2115,6 +2112,27 @@
       <div class="modal-footer">
         <button type="button" id="btn-receipt-check-status" class="btn btn-secondary">Refresh Status</button>
         <button type="button" id="btn-receipt-done" class="btn btn-primary">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Security Warning Modal (Muncul jika terdeteksi F12 / Inspect Element / Eksploitasi) -->
+  <div id="security-alert-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="alertdialog" aria-modal="true" style="max-width:460px;border:1px solid rgba(248,113,113,0.55);">
+      <div class="modal-header" style="border-bottom:1px solid rgba(248,113,113,0.25);">
+        <h3 style="margin:0;color:#f87171;">🛡️ Peringatan Keamanan Sistem</h3>
+        <button type="button" id="btn-close-sec-modal" class="modal-close" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body" style="line-height:1.6;font-size:0.9rem;">
+        <p id="sec-modal-msg" style="margin:0 0 10px;">
+          <strong>ID Game, Server, dan aktivitas akun Anda telah dipantau oleh sistem.</strong>
+        </p>
+        <p style="margin:0;color:var(--text-muted);font-size:0.84rem;">
+          Segala bentuk percobaan <strong>Inspect Element, manipulasi data/harga, atau eksploitasi bug/refund</strong> tercatat di log keamanan dan akan mengakibatkan <strong>akun di-BANNED permanen</strong> serta <strong>saldo akun diminuskan</strong> sesuai kerugian sistem.
+        </p>
+      </div>
+      <div class="modal-footer" style="padding:12px 18px;display:flex;justify-content:flex-end;">
+        <button type="button" id="btn-ok-sec-modal" class="btn btn-danger btn-sm">Saya Mengerti</button>
       </div>
     </div>
   </div>
