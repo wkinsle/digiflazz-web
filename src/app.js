@@ -3651,7 +3651,21 @@ app.post('/api/orders/:refId/check-qris', async (req, res) => {
     const data = await up.json().catch(() => ({}));
 
     if (data?.error === 'AUTH_EXPIRED') {
-      await sendTelegramAlert('⚠️ <b>SHOPEEPAY TOKEN KADALUARSA!</b>\nSegera perbarui SHOPEEPAY_TOKEN di detector VPS.');
+      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+      const recentAlert = await prisma.auditLog.findFirst({
+        where: { action: 'SHOPEEPAY_EXPIRED_ALERT', createdAt: { gte: oneHourAgo } },
+        select: { id: true },
+      }).catch(() => null);
+      if (!recentAlert) {
+        await createAuditLog({
+          actorRole: 'SYSTEM',
+          actorName: 'shopeepay-detector',
+          action: 'SHOPEEPAY_EXPIRED_ALERT',
+          targetType: 'INTEGRATION',
+          targetId: 'shopeepay',
+        }).catch(() => {});
+        await sendTelegramAlert('⚠️ <b>SHOPEEPAY TOKEN KADALUARSA!</b>\nSegera perbarui SHOPEEPAY_TOKEN di detector VPS.');
+      }
       return res.json({ ok: true, paid: false, authExpired: true });
     }
 
