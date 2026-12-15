@@ -509,6 +509,9 @@ async function loadConfigAndStore() {
       ? `Dev Key tersimpan: ${state.config.devApiKeyMasked}`
       : 'Belum ada Development Key (opsional untuk Mode Testing).';
     $('#cfg-testing-mode').checked = Boolean(state.config.testingMode);
+    if ($('#set-sheets-webhook-url')) {
+      $('#set-sheets-webhook-url').value = state.config.sheetsWebhookUrl || '';
+    }
     $('#margin-type').value = state.config.profitMarginType || 'percent';
     $('#margin-value').value = state.config.profitMarginValue ?? 15;
     if ($('#cfg-google-client-id')) {
@@ -4759,6 +4762,89 @@ document.addEventListener('DOMContentLoaded', () => {
       else showToast(r.data?.error || 'Gagal kirim Telegram', 'err');
     });
   }
+
+  $('#btn-save-sheets-url')?.addEventListener('click', async () => {
+    const sheetsWebhookUrl = ($('#set-sheets-webhook-url')?.value || '').trim();
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ sheetsWebhookUrl }),
+    });
+    if (res.data?.ok) {
+      if (state.config) state.config.sheetsWebhookUrl = sheetsWebhookUrl;
+      showToast('URL Google Spreadsheet disimpan!');
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan URL Spreadsheet', 'err');
+    }
+  });
+
+  $('#btn-test-sheets')?.addEventListener('click', async () => {
+    const btn = $('#btn-test-sheets');
+    if (btn) btn.disabled = true;
+    const r = await apiFetch('/api/admin/sheets/test', { method: 'POST', body: '{}' });
+    if (btn) btn.disabled = false;
+    if (r.data?.ok) showToast(r.data.message);
+    else showToast(r.data?.error || 'Gagal kirim ke Spreadsheet', 'err');
+  });
+
+  $('#btn-copy-apps-script')?.addEventListener('click', async () => {
+    const scriptCode = `function doPost(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Order Manual') || ss.insertSheet('Order Manual');
+  var headers = ['Waktu', 'Ref ID', 'Game', 'Produk', 'SKU', 'User ID', 'Zone ID', 'Nickname', 'Variasi / Dropdown', 'Follow Nickname', 'WhatsApp', 'Buyer', 'Metode Bayar', 'Modal', 'Jual', 'Status'];
+  if (sheet.getLastRow() === 0) sheet.appendRow(headers);
+  var d = JSON.parse(e.postData.contents || '{}');
+  var row = [d.waktu||'', d.ref_id||'', d.game||'', d.produk||'', d.sku||'', d.user_id||'', d.zone_id||'', d.nickname||'', d.variasi||'', d.follow_nickname||'', d.whatsapp||'', d.buyer_username||'', d.metode_bayar||'', d.harga_modal||0, d.harga_jual||0, d.status||''];
+  var vals = sheet.getDataRange().getValues();
+  for (var i = 1; i < vals.length; i++) {
+    if (String(vals[i][1]) === String(d.ref_id)) {
+      sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
+      return ContentService.createTextOutput(JSON.stringify({ ok: true, updated: true })).setMimeType(ContentService.MimeType.JSON);
+    }
+  }
+  sheet.appendRow(row);
+  return ContentService.createTextOutput(JSON.stringify({ ok: true, appended: true })).setMimeType(ContentService.MimeType.JSON);
+}`;
+    try {
+      await navigator.clipboard.writeText(scriptCode);
+      showToast('Kode Google Apps Script berhasil disalin! Paste di Extensions > Apps Script.');
+    } catch {
+      prompt('Salin kode Apps Script berikut:', scriptCode);
+    }
+  });
+
+  $('#btn-export-manual-csv')?.addEventListener('click', () => {
+    const manualTxs = (state.transactions || []).filter((t) => t.isManualOrder || t.hasLoginVault);
+    if (!manualTxs.length) {
+      showToast('Belum ada order manual untuk di-export.', 'err');
+      return;
+    }
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Waktu', 'Ref ID', 'Game', 'Produk', 'Tujuan / Variasi', 'WA Konsumen', 'Buyer', 'Modal', 'Jual', 'Status'].join(','),
+      ...manualTxs.map((t) =>
+        [
+          new Date(t.createdAt).toLocaleString('id-ID'),
+          t.ref_id,
+          t.gameName || '',
+          t.product_name || '',
+          t.customer_no || '',
+          t.buyerContact || '',
+          t.buyerUsername || '',
+          t.base_price || 0,
+          t.total_transfer || t.sell_price || 0,
+          t.status || t.flow_status || '',
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `order-manual-tomsky-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    showToast(`Exported ${manualTxs.length} order manual ke CSV!`);
+  });
 
   $('#settings-form').addEventListener('submit', async (e) => {
     e.preventDefault();

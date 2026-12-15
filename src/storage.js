@@ -90,6 +90,10 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig._productDropdowns === 'object'
         ? saved.membershipConfig._productDropdowns
         : {},
+    sheetsWebhookUrl:
+      typeof saved.membershipConfig?._sheetsWebhookUrl === 'string'
+        ? saved.membershipConfig._sheetsWebhookUrl
+        : '',
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -139,6 +143,7 @@ async function saveConfig(partial) {
       merged.productDropdowns && typeof merged.productDropdowns === 'object'
         ? merged.productDropdowns
         : {},
+    _sheetsWebhookUrl: String(merged.sheetsWebhookUrl || '').trim(),
   };
 
   const saved = await prisma.appConfig.upsert({
@@ -520,6 +525,57 @@ async function sendTelegramAlert(text) {
   }
   const waResult = await waPromise;
   return { ok: Boolean(tgResult.ok || waResult.ok), telegram: tgResult, whatsapp: waResult };
+}
+
+async function sendManualOrderToGoogleSheets(tx, eventName = 'MANUAL_ORDER', followNickname = '') {
+  try {
+    const cfg = await getConfig();
+    const url = String(cfg.sheetsWebhookUrl || '').trim();
+    if (!url || !/^https:\/\/script\.google\.com\//i.test(url)) {
+      return { ok: false, skipped: true };
+    }
+    const meta = tx?.raw?.orderFormMeta || {};
+    const isPaidOrDone =
+      tx?.payment_status === 'PAID' ||
+      ['PAID', 'PROCESSING', 'SUCCESS'].includes(String(tx?.flow_status || '').toUpperCase()) ||
+      eventName === 'TEST_CONNECTION';
+    const sheetStatus =
+      String(tx?.flow_status || '').toUpperCase() === 'SUCCESS'
+        ? 'Sukses'
+        : isPaidOrDone
+          ? 'Lunas'
+          : tx?.status || tx?.flow_status || '';
+    const payload = {
+      event: eventName,
+      waktu: new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }),
+      ref_id: tx?.provider_ref_id || tx?.invoice_number || '-',
+      game: meta.gameName || tx?.gameName || '-',
+      produk: tx?.product_name || tx?.buyer_sku_code || '-',
+      skin: meta.extraInput || tx?.product_name || '-',
+      sku: tx?.buyer_sku_code || '-',
+      user_id: meta.userId || tx?.target_account || '-',
+      zone_id: meta.zoneId || '',
+      nickname: tx?.verifiedNickname || meta.nickname || '',
+      variasi: meta.extraInput || '',
+      follow_nickname: String(followNickname || tx?.raw?.followNickname || '').trim(),
+      whatsapp: tx?.buyerContact || '',
+      buyer_username: tx?.buyerUsername || '',
+      metode_bayar: tx?.payment_method || '',
+      harga_modal: Number(tx?.base_price || 0),
+      harga_jual: Number(tx?.total_transfer || tx?.amount || 0),
+      status: sheetStatus,
+    };
+    const res = await fetch(url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+    const text = await res.text().catch(() => '');
+    return { ok: res.ok, status: res.status, body: text.slice(0, 200) };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
 }
 
 // --- Games & Products ---
@@ -1545,6 +1601,7 @@ module.exports = {
   updateGameThumbnail,
   sendTelegramAlert,
   sendFonnteBuyerMessage,
+  sendManualOrderToGoogleSheets,
   syncGamesCatalog,
   listGames,
   syncProductsToDb,

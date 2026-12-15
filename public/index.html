@@ -1515,6 +1515,22 @@
                   <button type="button" id="btn-test-telegram" class="btn btn-secondary">Tes Kirim Telegram</button>
                 </div>
               </form>
+
+              <div class="divider"></div>
+              <h4>📊 Auto-Catat Order Manual ke Google Spreadsheet</h4>
+              <p class="panel-subtitle" style="margin-bottom:10px;">
+                Setiap orderan manual (Gift Skin / Vilog / Joki) yang dibayar, diproses Admin, atau selesai otomatis tercatat ke Google Sheet Anda.
+                Caranya: buka Google Sheet &rarr; <strong>Extensions &rarr; Apps Script</strong> &rarr; paste kode dari tombol di bawah &rarr; <strong>Deploy &rarr; Web app</strong> (Who has access: <em>Anyone</em>) &rarr; salin URL ke sini.
+              </p>
+              <div class="field">
+                <label for="set-sheets-webhook-url">URL Web App Google Apps Script</label>
+                <input type="url" id="set-sheets-webhook-url" placeholder="https://script.google.com/macros/s/.../exec" />
+              </div>
+              <div class="btn-group" style="margin-top:8px;flex-wrap:wrap;">
+                <button type="button" id="btn-save-sheets-url" class="btn btn-primary btn-sm">Simpan URL Spreadsheet</button>
+                <button type="button" id="btn-test-sheets" class="btn btn-secondary btn-sm">Tes Kirim Baris</button>
+                <button type="button" id="btn-copy-apps-script" class="btn btn-ghost btn-sm">📋 Salin Kode Apps Script</button>
+              </div>
             </div>
 
             <div class="panel">
@@ -1544,7 +1560,10 @@
                 <h3>Riwayat Transaksi Buyer</h3>
                 <p class="panel-subtitle">Pantau seluruh transaksi top-up dan cek status terbaru ke Digiflazz.</p>
               </div>
-              <button type="button" id="btn-refresh-tx" class="btn btn-ghost btn-sm">Refresh</button>
+              <div class="btn-group">
+                <button type="button" id="btn-export-manual-csv" class="btn btn-secondary btn-sm">📥 Export CSV Manual</button>
+                <button type="button" id="btn-refresh-tx" class="btn btn-ghost btn-sm">Refresh</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">

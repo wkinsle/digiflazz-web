@@ -14,6 +14,7 @@ const {
   updateGameThumbnail,
   sendTelegramAlert,
   sendFonnteBuyerMessage,
+  sendManualOrderToGoogleSheets,
   syncGamesCatalog,
   listGames,
   syncProductsToDb,
@@ -1446,6 +1447,7 @@ app.get('/api/config', async (req, res) => {
       disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
       flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+      sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
       hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
@@ -1527,6 +1529,9 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   if (typeof body.googleClientId === 'string') {
     patch.googleClientId = body.googleClientId.trim();
   }
+  if (typeof body.sheetsWebhookUrl === 'string') {
+    patch.sheetsWebhookUrl = body.sheetsWebhookUrl.trim();
+  }
 
   const updated = await saveConfig(patch);
   if (patch.profitMarginType !== undefined || patch.profitMarginValue !== undefined) {
@@ -1586,6 +1591,46 @@ app.post('/api/admin/telegram/test', requireAdminToken, async (_req, res) => {
     });
   }
   return res.json({ ok: true, message: 'Pesan tes berhasil dikirim ke Telegram Admin!' });
+});
+
+app.post('/api/admin/sheets/test', requireAdminToken, async (_req, res) => {
+  const r = await sendManualOrderToGoogleSheets(
+    {
+      provider_ref_id: `TEST-${Date.now()}`,
+      gameName: 'Mobile Legends (Gift Skin)',
+      product_name: 'Preorder Skin Christmas (Tes Koneksi)',
+      buyer_sku_code: 'skinnatal',
+      target_account: '306274622044',
+      verifiedNickname: 'Baby Blue',
+      buyerContact: '081284290477',
+      buyerUsername: 'admin_test',
+      payment_method: 'QRIS',
+      base_price: 74900,
+      total_transfer: 80000,
+      status: 'Tes Koneksi Berhasil',
+      raw: {
+        orderFormMeta: {
+          gameName: 'Mobile Legends (Gift Skin)',
+          userId: '30627462',
+          zoneId: '2044',
+          nickname: 'Baby Blue',
+          extraInput: 'Harith – Christmas Carnival',
+        },
+        followNickname: 'TomskyAdmin',
+      },
+    },
+    'TEST_CONNECTION',
+    'TomskyAdmin'
+  );
+  if (!r.ok) {
+    return res.status(400).json({
+      ok: false,
+      error: r.skipped
+        ? 'URL Web App Google Apps Script belum diisi atau tidak valid (harus diawali https://script.google.com/).'
+        : `Gagal kirim ke Google Sheets (${r.error || `HTTP ${r.status}`}).`,
+    });
+  }
+  return res.json({ ok: true, message: 'Baris tes berhasil dikirim ke Google Spreadsheet!' });
 });
 
 app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, res) => {
@@ -2829,6 +2874,7 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
     await sendTelegramAlert(
       `📦 <b>ORDER MANUAL BARU (SUDAH DIBAYAR)!</b>\nInvoice: <code>${refId}</code>\nProduk: ${existingTx.product_name}\nTujuan: <code>${existingTx.target_account}</code>\nWA Konsumen: <code>${existingTx.buyerContact || '-'}</code>\nHarga: Rp ${Number(existingTx.amount || 0).toLocaleString('id-ID')}\n\n👉 Buka Dashboard Admin > Deposit & Verifikasi untuk isi nickname & klik Proses.`
     );
+    await sendManualOrderToGoogleSheets(updatedWaiting, 'MANUAL_ORDER_PAID');
     return { ok: true, pendingAdminManual: true, transaction: updatedWaiting };
   }
 
@@ -2885,6 +2931,11 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
     }
     await sendTelegramAlert(
       `📦 <b>ORDER PRODUK MANUAL!</b>\nInvoice: <code>${refId}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>\nWA Konsumen: <code>${buyerWa || '-'}</code>\nNotif WA Buyer: ${waNotif.ok ? '✅ Terkirim' : waNotif.skipped ? '⏭️ Dilewati (token/no WA kosong)' : '❌ Gagal'}\nHarga: Rp ${Number(locked.amount || 0).toLocaleString('id-ID')}`
+    );
+    await sendManualOrderToGoogleSheets(
+      { ...updatedManual, raw: nextRaw || locked.raw },
+      'MANUAL_ORDER_PROCESSING',
+      followNick
     );
     return { ok: true, manualFulfillment: true, waNotif, transaction: updatedManual };
   }
@@ -3995,6 +4046,7 @@ app.post('/api/admin/orders/:refId/complete', requireAdminToken, async (req, res
     targetId: tx.provider_ref_id,
     newValue: { sn: updated.sn },
   });
+  await sendManualOrderToGoogleSheets(updated, 'MANUAL_ORDER_SUCCESS');
   return res.json({ ok: true, message: 'Order manual ditandai Sukses!', transaction: updated });
 });
 
