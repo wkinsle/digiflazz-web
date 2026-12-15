@@ -157,7 +157,15 @@ app.use('/api', (_req, res, next) => {
 });
 
 if (!IS_SERVERLESS) {
-  app.use(express.static(path.join(__dirname, '..', 'public')));
+  app.use(
+    express.static(path.join(__dirname, '..', 'public'), {
+      setHeaders: (res, filePath) => {
+        if (/\.(html|js|css)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+        }
+      },
+    })
+  );
 }
 
 function getBuyerMembershipDiscount(buyer, cfg) {

@@ -593,89 +593,41 @@ function renderFlashSaleSection() {
   const track = $('#flash-sale-track');
   if (!sec || !track) return;
 
-  const lang = localStorage.getItem('tomsky_lang') === 'en' ? 'en' : 'id';
   const fsCfg = state.config?.flashSaleConfig;
+  if (!fsCfg || !fsCfg.enabled || !Array.isArray(fsCfg.items) || fsCfg.items.length === 0) {
+    sec.hidden = true;
+    track.innerHTML = '';
+    return;
+  }
+
+  if (fsCfg.endsAt) {
+    const endMs = new Date(fsCfg.endsAt).getTime();
+    if (!Number.isFinite(endMs) || endMs <= Date.now()) {
+      sec.hidden = true;
+      track.innerHTML = '';
+      return;
+    }
+  }
+
   const deals = [];
-
-  if (fsCfg && Array.isArray(fsCfg.items) && fsCfg.items.length > 0) {
-    if (!fsCfg.enabled) {
-      sec.hidden = true;
-      return;
-    }
-    if (fsCfg.endsAt) {
-      const endMs = new Date(fsCfg.endsAt).getTime();
-      if (!Number.isFinite(endMs) || endMs <= Date.now()) {
-        sec.hidden = true;
-        return;
-      }
-    }
-    const itemMap = new Map(fsCfg.items.map((it) => [it.sku, it]));
-    for (const g of state.games || []) {
-      for (const p of g.products || []) {
-        const fsItem = itemMap.get(p.buyer_sku_code);
-        if (!fsItem) continue;
-        const newP = Number(p.sell_price || fsItem.flashPrice || 0);
-        const orig = Number(p.original_price || p.sell_price || newP);
-        deals.push({
-          type: 'game',
-          gameId: g.id,
-          gameName: g.name,
-          thumb: g.thumbnail || `/images/games/${g.id}.jpg`,
-          productName: p.product_name,
-          oldPrice: orig > newP ? orig : Math.round(newP * 1.15),
-          newPrice: newP,
-          saveAmount: Math.max(0, (orig > newP ? orig : Math.round(newP * 1.15)) - newP),
-          stock: Number(fsItem.stock || 20),
-        });
-      }
-    }
-  } else {
-    if (fsCfg && fsCfg.enabled === false && fsCfg.endsAt) {
-      sec.hidden = true;
-      return;
-    }
-    for (const g of state.games || []) {
-      for (const p of g.products || []) {
-        const disc = Number(p.discount_amount || p.discountAmount || 0);
-        const orig = Number(p.original_price || p.originalPrice || p.sell_price || p.price || 0);
-        const finalP = Number(p.sell_price || p.price || 0);
-        if (disc > 0 && orig > finalP && finalP > 0) {
-          deals.push({
-            type: 'game',
-            gameId: g.id,
-            gameName: g.name,
-            thumb: g.thumbnail || `/images/games/${g.id}.jpg`,
-            productName: p.product_name,
-            oldPrice: orig,
-            newPrice: finalP,
-            saveAmount: orig - finalP,
-            stock: 99,
-          });
-        }
-      }
-    }
-
-    // Tambahkan promo Membership & Skin populer jika slot Flash Sale masih < 5
-    if (deals.length < 5) {
-      const mc = state.config?.membershipConfig || {};
-      const tiers = [
-        { key: 'tom', name: mc.tom?.name || 'Tier Tom', price: Number(mc.tom?.price || 50000), disc: mc.tom?.discountPercent ?? 1 },
-        { key: 'tomtom', name: mc.tomtom?.name || 'Tier TomTom', price: Number(mc.tomtom?.price || 100000), disc: mc.tomtom?.discountPercent ?? 2 },
-        { key: 'tomtomtom', name: mc.tomtomtom?.name || 'Tier TomTomTom', price: Number(mc.tomtomtom?.price || 300000), disc: mc.tomtomtom?.discountPercent ?? 3 },
-      ];
-      for (const t of tiers) {
-        if (deals.length >= 5) break;
-        deals.push({
-          type: 'membership',
-          gameName: 'Upgrade Membership',
-          thumb: '/images/logo.png',
-          productName: `${t.name} (${lang === 'en' ? 'Discount' : 'Diskon'} ${t.disc}%)`,
-          oldPrice: Math.round(t.price * 1.25),
-          newPrice: t.price,
-          saveAmount: Math.round(t.price * 0.25),
-          stock: 50,
-        });
-      }
+  const itemMap = new Map(fsCfg.items.map((it) => [it.sku, it]));
+  for (const g of state.games || []) {
+    for (const p of g.products || []) {
+      const fsItem = itemMap.get(p.buyer_sku_code);
+      if (!fsItem) continue;
+      const newP = Number(p.sell_price || fsItem.flashPrice || 0);
+      const orig = Number(p.original_price || p.sell_price || newP);
+      deals.push({
+        type: 'game',
+        gameId: g.id,
+        gameName: g.name,
+        thumb: g.thumbnail || `/images/games/${g.id}.jpg`,
+        productName: p.product_name,
+        oldPrice: orig > newP ? orig : Math.round(newP * 1.15),
+        newPrice: newP,
+        saveAmount: Math.max(0, (orig > newP ? orig : Math.round(newP * 1.15)) - newP),
+        stock: Number(fsItem.stock || 20),
+      });
     }
   }
 
