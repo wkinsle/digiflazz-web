@@ -756,6 +756,9 @@ app.patch('/api/buyer/profile', async (req, res) => {
   if (!buyer) {
     return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
   }
+  if (buyer.username === 'demo_ipaymu') {
+    return res.status(403).json({ ok: false, error: 'Akun demo tidak dapat diubah profilnya.' });
+  }
   const patch = {};
   if (typeof req.body?.name === 'string' && req.body.name.trim()) {
     patch.name = req.body.name.trim();
@@ -781,6 +784,9 @@ app.post('/api/buyer/password', async (req, res) => {
   const buyer = await getBuyerFromReq(req);
   if (!buyer) {
     return res.status(401).json({ ok: false, error: 'Wajib login terlebih dahulu.' });
+  }
+  if (buyer.username === 'demo_ipaymu') {
+    return res.status(403).json({ ok: false, error: 'Password akun demo tidak dapat diubah.' });
   }
   const { oldPassword, newPassword } = req.body || {};
   const cleanNew = String(newPassword || '').trim();
