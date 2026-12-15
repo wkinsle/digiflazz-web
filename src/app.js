@@ -1240,6 +1240,18 @@ app.post('/api/admin/deposit/action', requireAdminToken, async (req, res) => {
     if (result.error === 'BUYER_NOT_FOUND') {
       return res.status(404).json({ ok: false, error: 'Akun buyer tidak ditemukan.' });
     }
+    await createAuditLog({
+      actorRole: 'ADMIN',
+      actorName: req.admin.username,
+      action: 'DEPOSIT_APPROVED',
+      targetType: 'DEPOSIT',
+      targetId: result.deposit.id,
+      newValue: {
+        buyerId: result.deposit.buyerId,
+        buyerUsername: result.deposit.buyerUsername,
+        amount: result.deposit.amount,
+      },
+    });
     return res.json({
       ok: true,
       message: `Deposit ${result.deposit.id} disetujui. Saldo ${result.deposit.buyerUsername} bertambah.`,
@@ -1277,6 +1289,14 @@ app.post('/api/admin/buyer/adjust-balance', requireAdminToken, async (req, res) 
   if (!updated) {
     return res.status(404).json({ ok: false, error: 'Buyer tidak ditemukan.' });
   }
+  await createAuditLog({
+    actorRole: 'ADMIN',
+    actorName: req.admin.username,
+    action: 'BALANCE_ADJUSTED',
+    targetType: 'BUYER',
+    targetId: updated.id,
+    newValue: { username: updated.username, delta, newBalance: updated.balance },
+  });
   return res.json({ ok: true, buyer: sanitizeBuyer(updated) });
 });
 

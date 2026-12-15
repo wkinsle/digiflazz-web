@@ -3434,14 +3434,18 @@ async function loadAdminBuyers() {
 
   $$('.btn-add-bal').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      btn.disabled = true;
       const r = await apiFetch('/api/admin/buyer/adjust-balance', {
         method: 'POST',
         body: JSON.stringify({ buyerId: btn.dataset.id, amount: Number(btn.dataset.amt) }),
       });
+      btn.disabled = false;
       if (r.data?.ok) {
-        showToast(`Saldo ${r.data.buyer.username} ditambah!`);
-        loadAdminBuyers();
-        if (state.buyerToken) loadBuyerProfile();
+        showToast(`Saldo @${r.data.buyer.username} berhasil ditambah!`);
+        await loadAdminBuyers();
+        if (state.buyerToken) await loadBuyerProfile();
+      } else {
+        showToast(r.data?.error || 'Gagal menambah saldo (pastikan sesi Admin aktif)', 'err');
       }
     });
   });
