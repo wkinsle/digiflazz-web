@@ -1380,10 +1380,34 @@ app.post('/api/admin/deposit/action', requireAdminToken, async (req, res) => {
 });
 
 app.post('/api/admin/buyer/adjust-balance', requireAdminToken, async (req, res) => {
-  const { buyerId, amount } = req.body || {};
+  const { buyerId, amount, balance, mode } = req.body || {};
+  if (!buyerId) {
+    return res.status(400).json({ ok: false, error: 'buyerId wajib diisi.' });
+  }
+  if (mode === 'set' || balance !== undefined) {
+    const nextBal = Math.round(Number(balance));
+    if (!Number.isFinite(nextBal)) {
+      return res.status(400).json({ ok: false, error: 'Nominal saldo tidak valid.' });
+    }
+    const existing = await prisma.buyer.findUnique({ where: { id: buyerId } });
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'Buyer tidak ditemukan.' });
+    }
+    const updated = await updateBuyer(buyerId, { balance: nextBal });
+    await createAuditLog({
+      actorRole: 'ADMIN',
+      actorName: req.admin.username,
+      action: 'BALANCE_SET',
+      targetType: 'BUYER',
+      targetId: updated.id,
+      oldValue: { balance: existing.balance },
+      newValue: { username: updated.username, newBalance: updated.balance },
+    });
+    return res.json({ ok: true, buyer: sanitizeBuyer(updated) });
+  }
   const delta = Math.round(Number(amount || 0));
-  if (!buyerId || !delta) {
-    return res.status(400).json({ ok: false, error: 'buyerId dan nominal wajib diisi.' });
+  if (!delta) {
+    return res.status(400).json({ ok: false, error: 'Nominal wajib diisi.' });
   }
   const updated = await adjustBuyerBalance(buyerId, delta);
   if (!updated) {
@@ -3907,7 +3931,15 @@ app.post('/api/admin/orders/:ref_id/acc', requireMuseApiKey, async (req, res) =>
     const refId = String(req.params.ref_id || req.body?.ref_id || '').trim();
     const actor = String(req.body?.actor || 'admin_whatsapp').trim();
     const timestamp = String(req.body?.timestamp || new Date().toISOString()).trim();
-    const followNickname = String(req.body?.followNickname || req.body?.follow_nickname || '').trim();
+    const followNickname = String(
+      req.body?.followNickname ||
+      req.body?.follow_nickname ||
+      req.body?.akun ||
+      req.body?.account ||
+      req.body?.akun_penjual ||
+      req.body?.seller_account ||
+      ''
+    ).trim();
 
     if (!refId) {
       return res.status(400).json({ ok: false, error: 'ref_id wajib diisi.' });
@@ -3947,7 +3979,7 @@ app.post('/api/admin/orders/:ref_id/acc', requireMuseApiKey, async (req, res) =>
     }
 
     const cfg = await getConfig();
-    await dispatchOrderToDigiflazzIdempotent(
+    const dispatched = await dispatchOrderToDigiflazzIdempotent(
       confirmRes.order.provider_ref_id,
       cfg,
       actor,
@@ -3969,6 +4001,8 @@ app.post('/api/admin/orders/:ref_id/acc', requireMuseApiKey, async (req, res) =>
       ok: true,
       ref_id: confirmRes.order.provider_ref_id,
       status: 'accepted',
+      follow_nickname: followNickname || null,
+      wa_sent: Boolean(dispatched?.waNotif?.ok),
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: `Gagal ACC order: ${err.message}` });

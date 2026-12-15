@@ -3477,7 +3477,12 @@ async function loadAdminBuyers() {
             <button type="button" class="btn btn-primary btn-xs btn-save-tier" data-id="${escapeHtml(b.id)}">Simpan</button>
           </div>
         </td>
-        <td><strong style="${Number(b.balance || 0) < 0 ? 'color:#f87171;' : ''}">${formatRp(b.balance)}</strong></td>
+        <td>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="number" class="adm-buyer-bal-input" data-id="${escapeHtml(b.id)}" value="${Number(b.balance || 0)}" style="width:105px;font-size:0.8rem;padding:4px 6px;font-weight:700;${Number(b.balance || 0) < 0 ? 'color:#f87171;' : ''}" />
+            <button type="button" class="btn btn-primary btn-xs btn-save-bal" data-id="${escapeHtml(b.id)}" data-user="${escapeHtml(b.username)}">Simpan</button>
+          </div>
+        </td>
         <td>${new Date(b.createdAt).toLocaleDateString('id-ID')}</td>
         <td>
           <div class="btn-group">
@@ -3593,6 +3598,30 @@ async function loadAdminBuyers() {
       });
     });
   }
+
+  $$('.btn-save-bal').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const inp = buyTbody.querySelector(`.adm-buyer-bal-input[data-id="${btn.dataset.id}"]`);
+      const nextBal = Math.round(Number(inp?.value));
+      if (!Number.isFinite(nextBal)) {
+        showToast('Nominal saldo tidak valid.', 'err');
+        return;
+      }
+      btn.disabled = true;
+      const r = await apiFetch('/api/admin/buyer/adjust-balance', {
+        method: 'POST',
+        body: JSON.stringify({ buyerId: btn.dataset.id, mode: 'set', balance: nextBal }),
+      });
+      btn.disabled = false;
+      if (r.data?.ok) {
+        showToast(`Saldo @${btn.dataset.user} diubah menjadi ${formatRp(r.data.buyer.balance)}!`);
+        await loadAdminBuyers();
+        if (state.buyerToken) await loadBuyerProfile();
+      } else {
+        showToast(r.data?.error || 'Gagal menyimpan saldo (pastikan sesi Admin aktif)', 'err');
+      }
+    });
+  });
 
   $$('.btn-adj-bal').forEach((btn) => {
     btn.addEventListener('click', async () => {
