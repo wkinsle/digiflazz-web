@@ -250,6 +250,26 @@ function applyRoute(rawHash) {
     loadInvoicePage(refId);
     return;
   }
+  const orderMatch =
+    h.match(/^\/(?:order|game|topup)\/([^/?#]+)$/) ||
+    p.match(/^\/(?:order|game|topup)\/([^/?#]+)$/);
+  if (orderMatch) {
+    const gid = decodeURIComponent(orderMatch[1]);
+    switchView('buyer');
+    const found = (state.games || []).find((g) => g.id === gid || g.slug === gid);
+    if (found) {
+      state.pendingOrderGameId = null;
+      openGameOrder(found.id, false);
+    } else {
+      state.pendingOrderGameId = gid;
+    }
+    return;
+  }
+  state.pendingOrderGameId = null;
+  if ($('#buyer-catalog-view')) $('#buyer-catalog-view').hidden = false;
+  if ($('#buyer-order-view')) $('#buyer-order-view').hidden = true;
+  const storeName = state.siteSettings?.store_name || 'Tomsky Shop';
+  document.title = `${storeName} — Top-Up Game Instan`;
   switchView('buyer');
 }
 
@@ -545,6 +565,15 @@ async function loadConfigAndStore() {
     if (storeRes.data?.ok) {
       state.games = storeRes.data.games || [];
       renderGamesGrid();
+      if (state.pendingOrderGameId) {
+        const pendingMatch = state.games.find(
+          (g) => g.id === state.pendingOrderGameId || g.slug === state.pendingOrderGameId
+        );
+        if (pendingMatch) {
+          state.pendingOrderGameId = null;
+          openGameOrder(pendingMatch.id, false);
+        }
+      }
       try {
         localStorage.setItem('tomsky_cached_games', JSON.stringify(state.games));
       } catch {}
@@ -748,9 +777,18 @@ function renderGamesGrid() {
   });
 }
 
-function openGameOrder(gameId) {
+function openGameOrder(gameId, updateUrl = true) {
   const game = state.games.find((g) => g.id === gameId);
   if (!game) return;
+
+  if (updateUrl) {
+    const targetHash = `#/order/${encodeURIComponent(game.id)}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  }
+  const storeName = state.siteSettings?.store_name || 'Tomsky Shop';
+  document.title = `${game.name} — ${storeName}`;
 
   state.selectedGame = game;
   state.selectedProduct = null;
@@ -3969,17 +4007,6 @@ document.addEventListener('DOMContentLoaded', () => {
       );
     }
   });
-  setInterval(() => {
-    if (state.adminUnlocked) return;
-    const wDiff = window.outerWidth - window.innerWidth;
-    const hDiff = window.outerHeight - window.innerHeight;
-    if (wDiff > 190 || hDiff > 220) {
-      window.showSecurityWarningModal(
-        'DevTools / Inspect Element terdeteksi terbuka! ID, Server & akun Anda telah dipantau sistem.',
-        'devtools_dock'
-      );
-    }
-  }, 2500);
 
   applyTheme(localStorage.getItem('tomsky_theme') || 'dark');
   applyLanguage(localStorage.getItem('tomsky_lang') || 'id');
@@ -4138,8 +4165,7 @@ document.addEventListener('DOMContentLoaded', () => {
   );
 
   $('#btn-back-catalog').addEventListener('click', () => {
-    $('#buyer-catalog-view').hidden = false;
-    $('#buyer-order-view').hidden = true;
+    navigateRoute('/');
   });
 
   $('#order-user-id').addEventListener('input', updateCheckoutSummary);

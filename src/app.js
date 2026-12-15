@@ -4228,8 +4228,16 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
+    const existingSlug = slug
+      ? await prisma.game.findUnique({ where: { id: slug }, select: { id: true } })
+      : null;
+    const cleanGameId = !slug
+      ? `game-${crypto.randomBytes(3).toString('hex')}`
+      : existingSlug
+        ? `${slug}-${crypto.randomBytes(2).toString('hex')}`
+        : slug;
     const game = await createCustomGame({
-      id: `${slug}-${crypto.randomBytes(2).toString('hex')}`,
+      id: cleanGameId,
       name,
       shortName,
       publisher,
