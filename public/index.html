@@ -196,12 +196,21 @@
           <button type="button" class="cat-pill" data-cat="Voucher & Lainnya">Voucher &amp; Lainnya</button>
         </div>
 
-        <div class="section-heading">
+        <div class="section-heading" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <h3>&#128293; Paling Banyak Dicari</h3>
+          <div id="admin-sort-bar" hidden style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-toggle-reorder-mode" class="btn btn-secondary btn-xs">↕️ Atur Urutan Card</button>
+            <span id="reorder-hint" style="font-size:0.78rem;color:var(--accent);" hidden>Seret kartu atau klik ◀ / ▶</span>
+            <button type="button" id="btn-save-game-order" class="btn btn-primary btn-xs" hidden>💾 Simpan Urutan</button>
+            <button type="button" id="btn-cancel-reorder-mode" class="btn btn-ghost btn-xs" hidden>Batal</button>
+          </div>
         </div>
 
         <div id="games-grid" class="games-grid">
           <!-- Rendered by app.js -->
+        </div>
+        <div id="games-show-more-wrap" class="games-show-more-wrap" hidden>
+          <button type="button" id="btn-show-more-games" class="btn-show-more-games">Tampilkan Lainnya...</button>
         </div>
       </div>
 
@@ -751,7 +760,7 @@
         <div class="panel-header">
           <div>
             <h2>Cek Status Pesanan</h2>
-            <p class="panel-subtitle">Lacak transaksi berdasarkan Reference ID (<code>ref_id</code>) dan cek status terbaru langsung ke Digiflazz.</p>
+            <p class="panel-subtitle">Lacak transaksi berdasarkan Reference ID (<code>ref_id</code>) dan cek status terbaru secara real-time.</p>
           </div>
         </div>
 
@@ -1122,7 +1131,7 @@
                     </div>
                     <div class="field">
                       <label for="cg-publisher">Publisher / Kategori</label>
-                      <input type="text" id="cg-publisher" placeholder="Contoh: Moonton / MOBA" value="Non-Digiflazz" />
+                      <input type="text" id="cg-publisher" placeholder="Contoh: Moonton / MOBA" value="Tomsky Shop" />
                     </div>
                   </div>
                   <div class="form-row-2">

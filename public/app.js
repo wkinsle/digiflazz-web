@@ -791,13 +791,40 @@ function renderGamesGrid() {
 
   if (filtered.length === 0) {
     grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Tidak ada game yang cocok dengan pencarian Anda.</div>`;
+    if ($('#games-show-more-wrap')) $('#games-show-more-wrap').hidden = true;
     return;
+  }
+
+  const isReorder = Boolean(state.adminUnlocked && state.reorderMode);
+  const w = window.innerWidth;
+  const twoRowLimit =
+    w <= 380
+      ? 4
+      : w <= 1024
+        ? 6
+        : (grid.clientWidth > 0 ? Math.max(2, Math.floor((grid.clientWidth + 18) / (240 + 18))) : 5) * 2;
+  const shouldPaginate = !isReorder && !q && filtered.length > twoRowLimit;
+  const visibleGames = shouldPaginate && !state.showAllGames ? filtered.slice(0, twoRowLimit) : filtered;
+  const showMoreWrap = $('#games-show-more-wrap');
+  const showMoreBtn = $('#btn-show-more-games');
+  if (showMoreWrap && showMoreBtn) {
+    showMoreWrap.hidden = !shouldPaginate;
+    if (shouldPaginate) {
+      const langNow = localStorage.getItem('tomsky_lang') === 'en' ? 'en' : 'id';
+      showMoreBtn.textContent = state.showAllGames
+        ? langNow === 'en'
+          ? 'Show Less'
+          : 'Tampilkan Lebih Sedikit'
+        : langNow === 'en'
+          ? 'Show More...'
+          : 'Tampilkan Lainnya...';
+    }
   }
 
   const lang = localStorage.getItem('tomsky_lang') === 'en' ? 'en' : 'id';
   const prodLabel = lang === 'en' ? 'Products' : 'Produk';
   const ctaLabel = lang === 'en' ? 'Top Up' : 'Topup';
-  grid.innerHTML = filtered
+  grid.innerHTML = visibleGames
     .map((g) => {
       const prices = (g.products || [])
         .filter((p) => p.active !== false && Number(p.sell_price || p.price) > 0)
@@ -805,16 +832,25 @@ function renderGamesGrid() {
       const minPrice = prices.length ? Math.min(...prices) : 0;
       const ctaText = minPrice > 0 ? `Mulai ${formatRp(minPrice)}` : 'Top Up Sekarang';
 
+      const pubDisplay = /^non[-_\s]*digiflazz$/i.test(String(g.publisher || '').trim()) ? 'Tomsky Shop' : g.publisher;
       return `
-      <article class="game-card" data-game-id="${escapeHtml(g.id)}">
+      <article class="game-card ${isReorder ? 'reorder-active' : ''}" data-game-id="${escapeHtml(g.id)}" ${isReorder ? 'draggable="true"' : ''}>
         <div class="game-card-banner" style="background: linear-gradient(135deg, ${escapeHtml(g.accent)}44, #0b1628);">
           <img class="game-banner-img" src="${escapeHtml(g.thumbnail || `/images/games/${g.id}.jpg`)}" alt="${escapeHtml(g.name)}" loading="lazy" onload="this.parentElement.classList.add('has-img')" onerror="this.style.display='none'" />
           ${g.badge ? `<span class="game-badge">${escapeHtml(g.badge)}</span>` : ''}
+          ${
+            isReorder
+              ? `<div class="game-card-reorder-ctrl">
+                  <button type="button" class="btn-move-card" data-id="${escapeHtml(g.id)}" data-dir="-1" title="Geser Kiri">&larr;</button>
+                  <button type="button" class="btn-move-card" data-id="${escapeHtml(g.id)}" data-dir="1" title="Geser Kanan">&rarr;</button>
+                </div>`
+              : ''
+          }
           <div class="game-icon" style="background:${escapeHtml(g.accent)}">${escapeHtml(g.icon)}</div>
         </div>
         <div class="game-card-body">
           <h3>${escapeHtml(g.name)}</h3>
-          <p>${escapeHtml(g.publisher)} &bull; ${g.productCount} ${prodLabel}</p>
+          <p>${escapeHtml(pubDisplay)} &bull; ${g.productCount} ${prodLabel}</p>
           <div class="game-card-foot">
             <div class="game-card-cta">${ctaLabel}</div>
           </div>
@@ -824,9 +860,49 @@ function renderGamesGrid() {
     })
     .join('');
 
-  $$('.game-card').forEach((card) => {
-    card.addEventListener('click', () => openGameOrder(card.dataset.gameId));
-  });
+  if (isReorder) {
+    const moveGameInState = (fromId, toIndexOrDelta, isAbsolute = false) => {
+      const idx = state.games.findIndex((x) => x.id === fromId);
+      if (idx === -1) return;
+      const targetIdx = isAbsolute
+        ? Math.max(0, Math.min(state.games.length - 1, toIndexOrDelta))
+        : Math.max(0, Math.min(state.games.length - 1, idx + toIndexOrDelta));
+      if (idx === targetIdx) return;
+      const [item] = state.games.splice(idx, 1);
+      state.games.splice(targetIdx, 0, item);
+      renderGamesGrid();
+    };
+    grid.querySelectorAll('.btn-move-card').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveGameInState(btn.dataset.id, Number(btn.dataset.dir || 0), false);
+      });
+    });
+    let dragSrcId = null;
+    grid.querySelectorAll('.game-card').forEach((card) => {
+      card.addEventListener('dragstart', (e) => {
+        dragSrcId = card.dataset.gameId;
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+      });
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        card.classList.add('drag-over');
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('drag-over');
+        const targetId = card.dataset.gameId;
+        if (!dragSrcId || dragSrcId === targetId) return;
+        const targetIdx = state.games.findIndex((x) => x.id === targetId);
+        if (targetIdx !== -1) moveGameInState(dragSrcId, targetIdx, true);
+      });
+    });
+  } else {
+    $$('.game-card').forEach((card) => {
+      card.addEventListener('click', () => openGameOrder(card.dataset.gameId));
+    });
+  }
 }
 
 function openGameOrder(gameId, updateUrl = true) {
@@ -2084,7 +2160,7 @@ function openEditCustomGameForm(g) {
   if ($('#cg-id-label')) $('#cg-id-label').value = g.idLabel || '';
   if ($('#cg-server-label')) $('#cg-server-label').value = g.serverLabel || '';
   if ($('#cg-extra-label')) $('#cg-extra-label').value = g.extraLabel || '';
-  if ($('#cg-publisher')) $('#cg-publisher').value = g.publisher || 'Non-Digiflazz';
+  if ($('#cg-publisher')) $('#cg-publisher').value = g.publisher && !/^non[-_\s]*digiflazz$/i.test(g.publisher) ? g.publisher : 'Tomsky Shop';
   if ($('#cg-check-sku')) $('#cg-check-sku').value = g.defaultCheckSku || '';
   if ($('#cg-format')) $('#cg-format').value = g.customerNoFormat || 'id_only';
   if ($('#cg-thumb')) $('#cg-thumb').value = g.thumbnail || '';
@@ -2711,6 +2787,10 @@ function updateBuyerUI() {
   if (userMenuWrap) userMenuWrap.hidden = !isLoggedIn;
   if (authMenuWrap) authMenuWrap.hidden = isLoggedIn;
   if (ddBtnAdmin) ddBtnAdmin.hidden = !state.adminUnlocked;
+  if ($('#admin-sort-bar')) $('#admin-sort-bar').hidden = !state.adminUnlocked;
+  if (!state.adminUnlocked && state.reorderMode) {
+    state.reorderMode = false;
+  }
   if (ddBtnProfile) ddBtnProfile.hidden = !state.buyer;
   const navMyHistory = $('#nav-my-history');
   if (navMyHistory) navMyHistory.hidden = !state.buyer;
@@ -3167,35 +3247,88 @@ async function handleBuyerDeposit(e) {
   if (res.data?.ok) {
     showToast(`Permintaan deposit ${res.data.deposit.id} dibuat!`);
     $('#bp-deposit-note').value = '';
-    showDepositModal(res.data.deposit, res.data.paymentAccount || null);
+    showQrisTransferModal({
+      title: 'Instruksi Transfer Isi Saldo',
+      refLabel: 'ID Deposit',
+      refId: res.data.deposit.id,
+      baseAmount: res.data.deposit.amount,
+      uniqueCode: res.data.uniqueCode || 0,
+      totalTransfer: res.data.totalTransfer || res.data.deposit.amount,
+      status: res.data.deposit.status,
+      paymentMethod: res.data.deposit.paymentMethod,
+      paymentAccount: res.data.paymentAccount || null,
+      dynamicQris: res.data.dynamicQris || null,
+      hasQrisAutoCheck: Boolean(res.data.hasQrisAutoCheck),
+      checkEndpoint: `/api/buyer/deposit/${encodeURIComponent(res.data.deposit.id)}/check-qris`,
+      onPaid: async () => {
+        showToast('Pembayaran QRIS terdeteksi! Saldo wallet Anda telah bertambah.');
+        await loadBuyerProfile();
+      },
+    });
     loadBuyerProfile();
   } else {
     showToast(res.data?.error || 'Gagal mengajukan isi saldo', 'err');
   }
 }
 
-function showDepositModal(dep, paymentAccount = null) {
+let walletQrisPollTimer = null;
+
+function stopWalletQrisPoll() {
+  if (walletQrisPollTimer) {
+    clearInterval(walletQrisPollTimer);
+    walletQrisPollTimer = null;
+  }
+}
+
+function showQrisTransferModal({
+  title,
+  refLabel,
+  refId,
+  baseAmount,
+  uniqueCode = 0,
+  totalTransfer,
+  status = 'Pending',
+  paymentMethod = 'QRIS',
+  paymentAccount = null,
+  dynamicQris = null,
+  hasQrisAutoCheck = false,
+  checkEndpoint = '',
+  onPaid = null,
+}) {
+  stopWalletQrisPoll();
   const acc =
     paymentAccount ||
-    (state.paymentAccounts || []).find((a) => a.code === String(dep.paymentMethod || '').toUpperCase()) ||
+    (state.paymentAccounts || []).find((a) => a.code === String(paymentMethod || '').toUpperCase()) ||
     (state.paymentAccounts || [])[0];
+  const qrImgSrc = dynamicQris?.qrImage || acc?.qrImage || '';
+  const finalTotal = Number(totalTransfer || baseAmount || 0);
 
   state.activeReceiptRefId = null;
   $('#receipt-body').innerHTML = `
-    <div class="sum-row"><span>ID Deposit</span><code>${escapeHtml(dep.id)}</code></div>
-    <div class="sum-row"><span>Nominal Transfer</span><strong style="color:#fde047;font-size:1.08rem;">${formatRp(dep.amount)}</strong></div>
-    <div class="sum-row"><span>Status</span><span class="status-tag ${statusTagClass(dep.status)}">${escapeHtml(dep.status)}</span></div>
+    <div class="sum-row"><span>${escapeHtml(refLabel)}</span><code>${escapeHtml(refId)}</code></div>
+    <div class="sum-row"><span>Nominal</span><strong>${formatRp(baseAmount)}</strong></div>
+    ${uniqueCode > 0 ? `<div class="sum-row"><span>Kode Unik</span><strong>+${uniqueCode}</strong></div>` : ''}
+    <div class="sum-row"><span>Total Transfer</span><strong style="color:#fde047;font-size:1.12rem;">${formatRp(finalTotal)}</strong></div>
+    <div class="sum-row"><span>Status</span><span id="wallet-qris-status-tag" class="status-tag ${statusTagClass(status)}">${escapeHtml(status)}</span></div>
     ${
       acc
         ? `
       <div style="margin-top:12px;padding:12px;border-radius:10px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.35);">
-        <div style="font-weight:700;color:#22d3ee;margin-bottom:6px;">Instruksi Transfer Isi Saldo</div>
-        ${acc.qrImage ? `<img src="${escapeHtml(acc.qrImage)}" alt="QRIS Tomsky Shop" style="max-width:240px;width:100%;border-radius:12px;margin:8px auto 12px;display:block;border:1px solid rgba(56,189,248,0.35);" />` : ''}
+        <div style="font-weight:700;color:#22d3ee;margin-bottom:6px;">${escapeHtml(title)}</div>
+        ${qrImgSrc ? `<img src="${escapeHtml(qrImgSrc)}" alt="QRIS Tomsky Shop" style="max-width:240px;width:100%;border-radius:12px;margin:8px auto 12px;display:block;border:1px solid rgba(56,189,248,0.35);" />` : ''}
         <div class="sum-row"><span>Metode / Bank</span><strong>${escapeHtml(acc.label)}</strong></div>
         <div class="sum-row"><span>No. Rekening / ID</span><strong style="color:#67e8f9;">${escapeHtml(acc.accountNo)}</strong></div>
         <div class="sum-row"><span>Atas Nama</span><strong>${escapeHtml(acc.accountName)}</strong></div>
+        ${
+          acc.code === 'QRIS' && hasQrisAutoCheck && checkEndpoint
+            ? `<div style="margin-top:10px;">
+                <button type="button" id="btn-check-wallet-qris" class="btn btn-primary btn-sm">🔄 Cek Pembayaran Otomatis</button>
+                <div id="wallet-qris-hint" style="font-size:0.74rem;color:var(--text-muted);margin-top:4px;">Mengecek pelunasan QRIS ShopeePay otomatis setiap 6 detik...</div>
+              </div>`
+            : ''
+        }
         <p style="margin:10px 0 0;font-size:0.78rem;color:var(--text-muted);">
-          Silakan transfer sesuai nominal di atas. Setelah transfer, saldo wallet Anda akan masuk setelah diverifikasi oleh Admin.
+          Transfer persis sesuai <b>Total Transfer</b> di atas${acc.code === 'QRIS' && hasQrisAutoCheck ? ' agar sistem ShopeePay memverifikasi otomatis dalam hitungan detik.' : '.'}
         </p>
       </div>`
         : ''
@@ -3204,36 +3337,43 @@ function showDepositModal(dep, paymentAccount = null) {
   const btnRefStatus = $('#btn-receipt-check-status');
   if (btnRefStatus) btnRefStatus.hidden = true;
   $('#receipt-modal').hidden = false;
-}
 
-function showDepositModal(dep, paymentAccount = null) {
-  const acc =
-    paymentAccount ||
-    (state.paymentAccounts || []).find((a) => a.code === String(dep.paymentMethod || '').toUpperCase()) ||
-    (state.paymentAccounts || [])[0];
-
-  state.activeReceiptRefId = null;
-  $('#receipt-body').innerHTML = `
-    <div class="sum-row"><span>ID Deposit</span><code>${escapeHtml(dep.id)}</code></div>
-    <div class="sum-row"><span>Nominal Transfer</span><strong style="color:#fde047;font-size:1.08rem;">${formatRp(dep.amount)}</strong></div>
-    <div class="sum-row"><span>Status</span><span class="status-tag ${statusTagClass(dep.status)}">${escapeHtml(dep.status)}</span></div>
-    ${
-      acc
-        ? `
-      <div style="margin-top:12px;padding:12px;border-radius:10px;background:rgba(6,182,212,0.1);border:1px solid rgba(6,182,212,0.35);">
-        <div style="font-weight:700;color:#22d3ee;margin-bottom:6px;">Instruksi Transfer Isi Saldo</div>
-        ${acc.qrImage ? `<img src="${escapeHtml(acc.qrImage)}" alt="QRIS Tomsky Shop" style="max-width:240px;width:100%;border-radius:12px;margin:8px auto 12px;display:block;border:1px solid rgba(56,189,248,0.35);" />` : ''}
-        <div class="sum-row"><span>Metode / Bank</span><strong>${escapeHtml(acc.label)}</strong></div>
-        <div class="sum-row"><span>No. Rekening / ID</span><strong style="color:#67e8f9;">${escapeHtml(acc.accountNo)}</strong></div>
-        <div class="sum-row"><span>Atas Nama</span><strong>${escapeHtml(acc.accountName)}</strong></div>
-        <p style="margin:10px 0 0;font-size:0.78rem;color:var(--text-muted);">
-          Silakan transfer sesuai nominal di atas. Setelah transfer, saldo wallet Anda akan masuk setelah diverifikasi oleh Admin.
-        </p>
-      </div>`
-        : ''
-    }
-  `;
-  $('#receipt-modal').hidden = false;
+  if (acc?.code === 'QRIS' && hasQrisAutoCheck && checkEndpoint) {
+    let checking = false;
+    const runCheck = async (manual = false) => {
+      if ($('#receipt-modal').hidden) {
+        stopWalletQrisPoll();
+        return;
+      }
+      if (checking) return;
+      checking = true;
+      const hint = $('#wallet-qris-hint');
+      if (manual && hint) hint.textContent = 'Memeriksa mutasi ShopeePay...';
+      try {
+        const r = await apiFetch(checkEndpoint, { method: 'POST' });
+        if (r.data?.paid) {
+          stopWalletQrisPoll();
+          const tag = $('#wallet-qris-status-tag');
+          if (tag) {
+            tag.textContent = 'Lunas (Otomatis)';
+            tag.className = 'status-tag success';
+          }
+          if (hint) hint.textContent = 'Pembayaran lunas & terverifikasi otomatis!';
+          if (typeof onPaid === 'function') await onPaid(r.data);
+          return;
+        }
+        if (r.data?.authExpired && hint) {
+          hint.textContent = 'Detector ShopeePay perlu pembaruan token di Admin/VPS.';
+        } else if (manual && hint) {
+          hint.textContent = 'Pembayaran belum terdeteksi. Coba lagi sebentar.';
+        }
+      } finally {
+        checking = false;
+      }
+    };
+    $('#btn-check-wallet-qris')?.addEventListener('click', () => runCheck(true));
+    walletQrisPollTimer = setInterval(() => runCheck(false), 6000);
+  }
 }
 
 async function renderAdminManualOrders() {
@@ -4259,6 +4399,48 @@ document.addEventListener('DOMContentLoaded', () => {
   if (btnHeroLogin) btnHeroLogin.addEventListener('click', () => navigateRoute('/login'));
   $('#btn-empty-goto-admin').addEventListener('click', () => navigateRoute('/admin'));
 
+  const setReorderUI = (active) => {
+    state.reorderMode = Boolean(active);
+    if ($('#btn-toggle-reorder-mode')) $('#btn-toggle-reorder-mode').hidden = state.reorderMode;
+    if ($('#reorder-hint')) $('#reorder-hint').hidden = !state.reorderMode;
+    if ($('#btn-save-game-order')) $('#btn-save-game-order').hidden = !state.reorderMode;
+    if ($('#btn-cancel-reorder-mode')) $('#btn-cancel-reorder-mode').hidden = !state.reorderMode;
+    renderGamesGrid();
+  };
+  $('#btn-toggle-reorder-mode')?.addEventListener('click', () => {
+    state.gamesBackupOrder = state.games.map((g) => g.id);
+    setReorderUI(true);
+  });
+  $('#btn-cancel-reorder-mode')?.addEventListener('click', () => {
+    if (Array.isArray(state.gamesBackupOrder)) {
+      const rank = new Map(state.gamesBackupOrder.map((id, i) => [id, i]));
+      state.games.sort((a, b) => (rank.get(a.id) ?? 99999) - (rank.get(b.id) ?? 99999));
+    }
+    setReorderUI(false);
+  });
+  $('#btn-save-game-order')?.addEventListener('click', async () => {
+    const gameOrder = state.games.map((g) => g.id);
+    const btn = $('#btn-save-game-order');
+    if (btn) btn.disabled = true;
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ gameOrder }),
+    });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      showToast('Urutan kartu game berhasil disimpan!');
+      setReorderUI(false);
+      await loadConfigAndStore();
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan urutan', 'err');
+    }
+  });
+
+  $('#btn-show-more-games')?.addEventListener('click', () => {
+    state.showAllGames = !state.showAllGames;
+    renderGamesGrid();
+  });
+
   $('#buyer-search-input').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     renderGamesGrid();
@@ -4283,6 +4465,7 @@ document.addEventListener('DOMContentLoaded', () => {
       $$('.cat-pill').forEach((p) => p.classList.remove('active'));
       pill.classList.add('active');
       state.activeCategory = pill.dataset.cat;
+      state.showAllGames = false;
       renderGamesGrid();
     })
   );
@@ -4378,7 +4561,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const payload = {
         name: $('#cg-name').value.trim(),
         inputMode: rawMode === 'via_login' ? 'via_login' : 'id_server',
-        publisher: $('#cg-publisher').value.trim() || 'Non-Digiflazz',
+        publisher: $('#cg-publisher').value.trim() || 'Tomsky Shop',
         idLabel: $('#cg-id-label').value.trim(),
         serverLabel: $('#cg-server-label')?.value.trim() || '',
         extraLabel: $('#cg-extra-label')?.value.trim() || '',
@@ -4714,6 +4897,27 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       if (res.data?.ok) {
         showToast(res.data.message);
+        if (!res.data.activated && res.data.request) {
+          showQrisTransferModal({
+            title: 'Instruksi Transfer Upgrade Membership',
+            refLabel: 'ID Upgrade',
+            refId: res.data.request.id,
+            baseAmount: res.data.request.amount,
+            uniqueCode: res.data.uniqueCode || 0,
+            totalTransfer: res.data.totalTransfer || res.data.request.amount,
+            status: res.data.request.status,
+            paymentMethod: res.data.request.paymentMethod,
+            paymentAccount: res.data.paymentAccount || null,
+            dynamicQris: res.data.dynamicQris || null,
+            hasQrisAutoCheck: Boolean(res.data.hasQrisAutoCheck),
+            checkEndpoint: `/api/buyer/membership/${encodeURIComponent(res.data.request.id)}/check-qris`,
+            onPaid: async () => {
+              showToast('Pembayaran QRIS lunas! Membership Anda sekarang aktif.');
+              await loadBuyerProfile();
+              await loadConfigAndStore();
+            },
+          });
+        }
         await loadBuyerProfile();
         await loadConfigAndStore();
       } else {
@@ -4749,6 +4953,30 @@ document.addEventListener('DOMContentLoaded', () => {
       });
       if (res.data?.ok) {
         showToast(res.data.message);
+        if (!res.data.approved && res.data.giftCard) {
+          showQrisTransferModal({
+            title: 'Instruksi Transfer Gift Card',
+            refLabel: 'ID Gift Card',
+            refId: res.data.giftCard.id,
+            baseAmount: res.data.giftCard.amount,
+            uniqueCode: res.data.uniqueCode || 0,
+            totalTransfer: res.data.totalTransfer || res.data.giftCard.amount,
+            status: res.data.giftCard.status,
+            paymentMethod: res.data.giftCard.paymentMethod,
+            paymentAccount: res.data.paymentAccount || null,
+            dynamicQris: res.data.dynamicQris || null,
+            hasQrisAutoCheck: Boolean(res.data.hasQrisAutoCheck),
+            checkEndpoint: `/api/buyer/gift-cards/${encodeURIComponent(res.data.giftCard.id)}/check-qris`,
+            onPaid: async (data) => {
+              showToast(
+                data?.giftCard?.code
+                  ? `Gift Card aktif! Kode: ${data.giftCard.code}`
+                  : 'Pembayaran QRIS lunas! Kode Gift Card Anda sudah aktif.'
+              );
+              await loadBuyerProfile();
+            },
+          });
+        }
         loadBuyerProfile();
       } else {
         showToast(res.data?.error || 'Gagal membeli Gift Card', 'err');
@@ -4842,8 +5070,14 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#check-id-form').addEventListener('submit', handleCheckGameId);
   $('#btn-submit-order').addEventListener('click', handleSubmitOrder);
 
-  $('#btn-close-receipt').addEventListener('click', () => ($('#receipt-modal').hidden = true));
-  $('#btn-receipt-done').addEventListener('click', () => ($('#receipt-modal').hidden = true));
+  $('#btn-close-receipt').addEventListener('click', () => {
+    stopWalletQrisPoll();
+    $('#receipt-modal').hidden = true;
+  });
+  $('#btn-receipt-done').addEventListener('click', () => {
+    stopWalletQrisPoll();
+    $('#receipt-modal').hidden = true;
+  });
   $('#btn-receipt-check-status').addEventListener('click', () => {
     if (state.activeReceiptRefId) checkTxStatus(state.activeReceiptRefId);
   });

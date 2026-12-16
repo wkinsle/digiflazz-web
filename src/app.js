@@ -75,6 +75,8 @@ const {
   encryptLoginVault,
   decryptLoginVault,
   maskEmailForDisplay,
+  saveQrisPaymentMeta,
+  getQrisPaymentMeta,
 } = require('./storage');
 const {
   GAMES_CATALOG,
@@ -903,8 +905,19 @@ app.post('/api/buyer/membership/upgrade', async (req, res) => {
     });
   }
 
+  const pendingCount = await prisma.membershipRequest.count({
+    where: { buyerId: buyer.id, status: 'Pending' },
+  });
+  if (paymentMethod !== 'SALDO_BUYER' && pendingCount >= 3) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Maksimal 3 permintaan upgrade menunggu pembayaran. Selesaikan atau tunggu proses sebelumnya.',
+    });
+  }
+
   const paymentAccount =
     PAYMENT_ACCOUNTS.find((a) => a.code === paymentMethod) || PAYMENT_ACCOUNTS[0];
+  const qrisMeta = await buildQrisPaymentPayload(paymentAccount.code, amount);
   const reqRow = await createMembershipRequest({
     id: reqId,
     buyerId: buyer.id,
@@ -913,17 +926,30 @@ app.post('/api/buyer/membership/upgrade', async (req, res) => {
     targetTier,
     amount,
     paymentMethod: paymentAccount.code,
+    note: qrisMeta.uniqueCode
+      ? `[Kode Unik: +${qrisMeta.uniqueCode} | Total: Rp ${qrisMeta.totalTransfer.toLocaleString('id-ID')}]`
+      : '',
     status: 'Pending',
   });
+  if (qrisMeta.uniqueCode) {
+    await saveQrisPaymentMeta(reqId, {
+      totalTransfer: qrisMeta.totalTransfer,
+      uniqueCode: qrisMeta.uniqueCode,
+    });
+  }
   await sendTelegramAlert(
-    `👑 <b>PERMINTAAN UPGRADE MEMBERSHIP</b>\nID: <code>${reqId}</code>\nBuyer: @${buyer.username} (${buyer.name})\nTier: <b>${tierInfo.name}</b>\nHarga: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}`
+    `👑 <b>PERMINTAAN UPGRADE MEMBERSHIP</b>\nID: <code>${reqId}</code>\nBuyer: @${buyer.username} (${buyer.name})\nTier: <b>${tierInfo.name}</b>\nTotal Transfer: <b>Rp ${qrisMeta.totalTransfer.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}`
   );
   return res.json({
     ok: true,
     activated: false,
-    message: 'Permintaan upgrade dibuat. Silakan transfer sesuai instruksi dan tunggu konfirmasi Admin.',
+    message: 'Permintaan upgrade dibuat. Silakan scan QRIS / transfer sesuai nominal unik.',
     request: reqRow,
     paymentAccount,
+    uniqueCode: qrisMeta.uniqueCode,
+    totalTransfer: qrisMeta.totalTransfer,
+    dynamicQris: qrisMeta.dynamicQris,
+    hasQrisAutoCheck: qrisMeta.hasQrisAutoCheck,
   });
 });
 
@@ -1042,8 +1068,19 @@ app.post('/api/buyer/gift-cards', async (req, res) => {
     });
   }
 
+  const pendingGcCount = await prisma.giftCard.count({
+    where: { buyerId: buyer.id, status: 'Pending' },
+  });
+  if (pendingGcCount >= 3) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Maksimal 3 pembelian Gift Card menunggu pembayaran.',
+    });
+  }
+
   const paymentAccount =
     PAYMENT_ACCOUNTS.find((a) => a.code === paymentMethod) || PAYMENT_ACCOUNTS[0];
+  const qrisMeta = await buildQrisPaymentPayload(paymentAccount.code, amount);
   const gc = await createGiftCard({
     id: gcId,
     buyerId: buyer.id,
@@ -1052,15 +1089,25 @@ app.post('/api/buyer/gift-cards', async (req, res) => {
     paymentMethod: paymentAccount.code,
     status: 'Pending',
   });
+  if (qrisMeta.uniqueCode) {
+    await saveQrisPaymentMeta(gcId, {
+      totalTransfer: qrisMeta.totalTransfer,
+      uniqueCode: qrisMeta.uniqueCode,
+    });
+  }
   await sendTelegramAlert(
-    `🎁 <b>PERMINTAAN GIFT CARD BARU</b>\nID: <code>${gcId}</code>\nBuyer: @${buyer.username}\nNominal: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\n\nSilakan Approve di Admin untuk generate kode otomatis.`
+    `🎁 <b>PERMINTAAN GIFT CARD BARU</b>\nID: <code>${gcId}</code>\nBuyer: @${buyer.username}\nNominal: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nTotal Transfer: <b>Rp ${qrisMeta.totalTransfer.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\n\nKode akan otomatis aktif jika QRIS ShopeePay lunas atau disetujui Admin.`
   );
   return res.json({
     ok: true,
     approved: false,
-    message: 'Pesanan Gift Card dibuat. Kode akan muncul otomatis setelah disetujui Admin.',
+    message: 'Pesanan Gift Card dibuat. Silakan scan QRIS / transfer sesuai nominal unik.',
     giftCard: { ...gc, code: null },
     paymentAccount,
+    uniqueCode: qrisMeta.uniqueCode,
+    totalTransfer: qrisMeta.totalTransfer,
+    dynamicQris: qrisMeta.dynamicQris,
+    hasQrisAutoCheck: qrisMeta.hasQrisAutoCheck,
   });
 });
 
@@ -1162,26 +1209,53 @@ app.post('/api/buyer/deposit', async (req, res) => {
     });
   }
 
+  const pendingDepCount = await prisma.deposit.count({
+    where: { buyerId: buyer.id, status: 'Pending' },
+  });
+  if (pendingDepCount >= 3) {
+    return res.status(429).json({
+      ok: false,
+      error: 'Maksimal 3 permintaan isi saldo menunggu pembayaran. Selesaikan transaksi sebelumnya.',
+    });
+  }
+
+  const depId = `DEP-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+  const qrisMeta = await buildQrisPaymentPayload(paymentAccount.code, amount);
+  const fullNote = qrisMeta.uniqueCode
+    ? `${note ? note + ' ' : ''}[Kode Unik: +${qrisMeta.uniqueCode} | Total: Rp ${qrisMeta.totalTransfer.toLocaleString('id-ID')}]`
+    : note;
+
   const depositRecord = await createDeposit({
-    id: `DEP-${Date.now()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    id: depId,
     buyerId: buyer.id,
     buyerUsername: buyer.username,
     buyerName: buyer.name,
     amount,
     paymentMethod: paymentAccount.code,
-    note,
+    note: fullNote,
     status: 'Pending',
   });
 
+  if (qrisMeta.uniqueCode) {
+    await saveQrisPaymentMeta(depId, {
+      totalTransfer: qrisMeta.totalTransfer,
+      uniqueCode: qrisMeta.uniqueCode,
+    });
+  }
+
   await sendTelegramAlert(
-    `💰 <b>PERMINTAAN ISI SALDO WALLET</b>\nID: <code>${depositRecord.id}</code>\nBuyer: @${buyer.username} (${buyer.name})\nNominal: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\nCatatan: ${note || '-'}`
+    `💰 <b>PERMINTAAN ISI SALDO WALLET</b>\nID: <code>${depositRecord.id}</code>\nBuyer: @${buyer.username} (${buyer.name})\nNominal Saldo: <b>Rp ${amount.toLocaleString('id-ID')}</b>\nTotal Transfer: <b>Rp ${qrisMeta.totalTransfer.toLocaleString('id-ID')}</b>\nMetode: ${paymentAccount.label}\nCatatan: ${fullNote || '-'}`
   );
 
   return res.json({
     ok: true,
-    message: 'Permintaan isi saldo berhasil dibuat. Silakan transfer sesuai instruksi.',
+    message: 'Permintaan isi saldo berhasil dibuat. Silakan transfer sesuai nominal unik.',
     deposit: depositRecord,
     paymentAccount,
+    uniqueCode: qrisMeta.uniqueCode,
+    totalTransfer: qrisMeta.totalTransfer,
+    dynamicQris: qrisMeta.dynamicQris,
+    hasQrisAutoCheck: qrisMeta.hasQrisAutoCheck,
   });
 });
 
@@ -1372,6 +1446,9 @@ app.post('/api/admin/deposit/action', requireAdminToken, async (req, res) => {
   }
 
   const rejected = await rejectDeposit(depositId);
+  if (!rejected) {
+    return res.status(400).json({ ok: false, error: 'Deposit sudah diproses sebelumnya.' });
+  }
   return res.json({
     ok: true,
     message: `Deposit ${rejected.id} ditolak.`,
@@ -1533,6 +1610,7 @@ app.get('/api/config', async (req, res) => {
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
         membershipConfig: cfg.membershipConfig || {},
         flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+        gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
         disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
         turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
         hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
@@ -1564,6 +1642,7 @@ app.get('/api/config', async (req, res) => {
       disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
       flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+      gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
       sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
@@ -1648,6 +1727,9 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   }
   if (typeof body.sheetsWebhookUrl === 'string') {
     patch.sheetsWebhookUrl = body.sheetsWebhookUrl.trim();
+  }
+  if (Array.isArray(body.gameOrder)) {
+    patch.gameOrder = body.gameOrder.map((x) => String(x || '').trim()).filter(Boolean);
   }
 
   const updated = await saveConfig(patch);
@@ -2426,7 +2508,12 @@ function getAllGamesMerged(dbGames = []) {
         id: dg.id,
         name: dg.name,
         shortName: f.shortName || dg.name,
-        publisher: f.publisher || (isAutoDf ? dg.name : 'Non-Digiflazz'),
+        publisher:
+          f.publisher && !/^non[-_\s]*digiflazz$/i.test(String(f.publisher).trim())
+            ? f.publisher
+            : isAutoDf
+              ? dg.name
+              : 'Tomsky Shop',
         category: f.category || (isAutoDf ? 'Voucher & Lainnya' : 'Lainnya'),
         badge: f.badge || (isAutoDf ? 'Baru' : f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
         accent: isAutoDf ? '#14b8a6' : '#8b5cf6',
@@ -2557,6 +2644,10 @@ app.get('/api/store/games', async (req, res) => {
       if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
         const mBase = Number(mp.base_price || 0);
         let mSell = isAdmin && mBase > 0 ? mBase : Number(mp.sell_price || 0);
+        if (!isAdmin && discountPct > 0) {
+          const mMemberDisc = Math.round(mSell * (1 - discountPct / 100));
+          mSell = mBase > 0 ? Math.max(mBase + 1, mMemberDisc) : Math.max(0, mMemberDisc);
+        }
         const mDisc = !isAdmin ? Math.max(0, Number(productDiscounts[mp.sku_code] || 0)) : 0;
         const mOrig = mSell;
         if (mDisc > 0) {
@@ -2610,6 +2701,16 @@ app.get('/api/store/games', async (req, res) => {
       products: matchedProducts,
     };
   });
+
+  const orderList = Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [];
+  if (orderList.length > 0) {
+    const rank = new Map(orderList.map((id, idx) => [id, idx]));
+    games.sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id) : 99999;
+      const rb = rank.has(b.id) ? rank.get(b.id) : 99999;
+      return ra - rb;
+    });
+  }
 
   res.json({
     ok: true,
@@ -3744,7 +3845,76 @@ app.get('/api/orders/:refId/invoice', async (req, res) => {
   }
 });
 
-// --- ShopeePay Partner Detector: Cek Pelunasan QRIS Otomatis ---
+// --- ShopeePay Partner Detector: Helper & Cek Pelunasan QRIS Otomatis ---
+async function buildQrisPaymentPayload(paymentCode, baseAmount) {
+  const code = String(paymentCode || '').trim().toUpperCase();
+  const amount = Math.max(0, Math.round(Number(baseAmount || 0)));
+  const detectorConfigured = Boolean(
+    String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim() &&
+      String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim()
+  );
+  if (code !== 'QRIS') {
+    return { uniqueCode: 0, totalTransfer: amount, dynamicQris: null, hasQrisAutoCheck: false };
+  }
+  const uniqueCode = crypto.randomInt(101, 999);
+  const totalTransfer = amount + uniqueCode;
+  let dynamicQris = null;
+  const staticQris = String(process.env.QRIS_STATIC || '').trim();
+  if (staticQris && isValidQris(staticQris)) {
+    try {
+      const payloadStr = buildDynamicQris(staticQris, totalTransfer);
+      const qrImage = await QRCode.toDataURL(payloadStr, { width: 320, margin: 2 });
+      dynamicQris = { payload: payloadStr, qrImage };
+    } catch {
+      // Fallback ke QRIS statis jika payload gagal dibuat
+    }
+  }
+  return {
+    uniqueCode,
+    totalTransfer,
+    dynamicQris,
+    hasQrisAutoCheck: detectorConfigured,
+  };
+}
+
+async function queryShopeePayDetector({ invoiceId, amount, createdAt }) {
+  const detectorUrl = String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim().replace(/\/$/, '');
+  const detectorKey = String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim();
+  if (!detectorUrl || !detectorKey) {
+    return { configured: false, paid: false };
+  }
+  const createdSec = Math.floor(new Date(createdAt || Date.now()).getTime() / 1000);
+  const since = Math.max(0, createdSec - 300);
+  const checkUrl = `${detectorUrl}/check-payment?invoice_id=${encodeURIComponent(invoiceId)}&amount=${Math.round(Number(amount || 0))}&since=${since}`;
+  const up = await fetch(checkUrl, {
+    headers: { 'X-Api-Key': detectorKey },
+  });
+  const data = await up.json().catch(() => ({}));
+  if (data?.error === 'AUTH_EXPIRED') {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const recentAlert = await prisma.auditLog
+      .findFirst({
+        where: { action: 'SHOPEEPAY_EXPIRED_ALERT', createdAt: { gte: oneHourAgo } },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (!recentAlert) {
+      await createAuditLog({
+        actorRole: 'SYSTEM',
+        actorName: 'shopeepay-detector',
+        action: 'SHOPEEPAY_EXPIRED_ALERT',
+        targetType: 'INTEGRATION',
+        targetId: 'shopeepay',
+      }).catch(() => {});
+      await sendTelegramAlert(
+        '⚠️ <b>SHOPEEPAY TOKEN KADALUARSA!</b>\nSegera perbarui SHOPEEPAY_TOKEN di detector VPS.'
+      );
+    }
+    return { configured: true, paid: false, authExpired: true };
+  }
+  return { configured: true, paid: Boolean(up.ok && data?.paid === true) };
+}
+
 app.post('/api/orders/:refId/check-qris', async (req, res) => {
   try {
     const cfg = await getConfig();
@@ -3767,42 +3937,20 @@ app.post('/api/orders/:refId/check-qris', async (req, res) => {
       });
     }
 
-    const detectorUrl = String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim().replace(/\/$/, '');
-    const detectorKey = String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim();
-    if (!detectorUrl || !detectorKey) {
+    const amount = Number(tx.total_transfer || tx.sell_price || 0);
+    const detector = await queryShopeePayDetector({
+      invoiceId: tx.provider_ref_id,
+      amount,
+      createdAt: tx.createdAt || tx.created_at,
+    });
+    if (!detector.configured) {
       return res.json({ ok: true, paid: false, reason: 'DETECTOR_NOT_CONFIGURED' });
     }
-
-    const createdSec = Math.floor(new Date(tx.createdAt || tx.created_at).getTime() / 1000);
-    const since = Math.max(0, createdSec - 300);
-    const amount = Number(tx.total_transfer || tx.sell_price || 0);
-    const checkUrl = `${detectorUrl}/check-payment?invoice_id=${encodeURIComponent(tx.provider_ref_id)}&amount=${amount}&since=${since}`;
-
-    const up = await fetch(checkUrl, {
-      headers: { 'X-Api-Key': detectorKey },
-    });
-    const data = await up.json().catch(() => ({}));
-
-    if (data?.error === 'AUTH_EXPIRED') {
-      const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-      const recentAlert = await prisma.auditLog.findFirst({
-        where: { action: 'SHOPEEPAY_EXPIRED_ALERT', createdAt: { gte: oneHourAgo } },
-        select: { id: true },
-      }).catch(() => null);
-      if (!recentAlert) {
-        await createAuditLog({
-          actorRole: 'SYSTEM',
-          actorName: 'shopeepay-detector',
-          action: 'SHOPEEPAY_EXPIRED_ALERT',
-          targetType: 'INTEGRATION',
-          targetId: 'shopeepay',
-        }).catch(() => {});
-        await sendTelegramAlert('⚠️ <b>SHOPEEPAY TOKEN KADALUARSA!</b>\nSegera perbarui SHOPEEPAY_TOKEN di detector VPS.');
-      }
+    if (detector.authExpired) {
       return res.json({ ok: true, paid: false, authExpired: true });
     }
 
-    if (up.ok && data?.paid === true) {
+    if (detector.paid) {
       const upd = await prisma.transaction.updateMany({
         where: { provider_ref_id: tx.provider_ref_id, flow_status: 'PENDING_PAYMENT' },
         data: {
@@ -3833,6 +3981,160 @@ app.post('/api/orders/:refId/check-qris', async (req, res) => {
       });
     }
 
+    return res.json({ ok: true, paid: false });
+  } catch (err) {
+    return res.json({ ok: false, paid: false, error: err.message });
+  }
+});
+
+app.post('/api/buyer/deposit/:id/check-qris', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login.' });
+    }
+    const dep = await prisma.deposit.findUnique({ where: { id: String(req.params.id || '') } });
+    if (!dep || (!isAdmin && dep.buyerId !== buyer.id)) {
+      return res.status(404).json({ ok: false, error: 'Data deposit tidak ditemukan.' });
+    }
+    if (dep.status !== 'Pending') {
+      return res.json({ ok: true, paid: dep.status === 'Sukses', deposit: dep });
+    }
+    const meta = await getQrisPaymentMeta(dep.id);
+    const expectedAmount = Number(meta?.totalTransfer || dep.amount || 0);
+    const detector = await queryShopeePayDetector({
+      invoiceId: dep.id,
+      amount: expectedAmount,
+      createdAt: dep.createdAt,
+    });
+    if (!detector.configured) {
+      return res.json({ ok: true, paid: false, reason: 'DETECTOR_NOT_CONFIGURED' });
+    }
+    if (detector.authExpired) {
+      return res.json({ ok: true, paid: false, authExpired: true });
+    }
+    if (detector.paid) {
+      const result = await approveDeposit(dep.id);
+      if (result.deposit && !result.error) {
+        await createAuditLog({
+          actorRole: 'SYSTEM',
+          actorName: 'shopeepay-detector',
+          action: 'DEPOSIT_APPROVED_QRIS_AUTO',
+          targetType: 'DEPOSIT',
+          targetId: dep.id,
+          newValue: { buyerId: dep.buyerId, amount: dep.amount, totalTransfer: expectedAmount },
+        }).catch(() => {});
+        await sendTelegramAlert(
+          `✅ <b>ISI SALDO QRIS LUNAS OTOMATIS</b>\nID: <code>${dep.id}</code>\nBuyer: @${dep.buyerUsername}\nSaldo Masuk: <b>Rp ${Number(dep.amount).toLocaleString('id-ID')}</b>`
+        );
+      }
+      const freshDep = await prisma.deposit.findUnique({ where: { id: dep.id } });
+      return res.json({
+        ok: true,
+        paid: true,
+        deposit: freshDep,
+        newBalance: result.buyer ? result.buyer.balance : undefined,
+      });
+    }
+    return res.json({ ok: true, paid: false });
+  } catch (err) {
+    return res.json({ ok: false, paid: false, error: err.message });
+  }
+});
+
+app.post('/api/buyer/membership/:id/check-qris', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login.' });
+    }
+    const reqRow = await prisma.membershipRequest.findUnique({
+      where: { id: String(req.params.id || '') },
+    });
+    if (!reqRow || (!isAdmin && reqRow.buyerId !== buyer.id)) {
+      return res.status(404).json({ ok: false, error: 'Permintaan membership tidak ditemukan.' });
+    }
+    if (reqRow.status !== 'Pending') {
+      return res.json({ ok: true, paid: reqRow.status === 'Approved', request: reqRow });
+    }
+    const meta = await getQrisPaymentMeta(reqRow.id);
+    const expectedAmount = Number(meta?.totalTransfer || reqRow.amount || 0);
+    const detector = await queryShopeePayDetector({
+      invoiceId: reqRow.id,
+      amount: expectedAmount,
+      createdAt: reqRow.createdAt,
+    });
+    if (!detector.configured) {
+      return res.json({ ok: true, paid: false, reason: 'DETECTOR_NOT_CONFIGURED' });
+    }
+    if (detector.authExpired) {
+      return res.json({ ok: true, paid: false, authExpired: true });
+    }
+    if (detector.paid) {
+      const out = await approveMembershipRequest(reqRow.id, 'shopeepay-detector');
+      if (out?.buyer) {
+        await sendTelegramAlert(
+          `✅ <b>UPGRADE MEMBERSHIP QRIS LUNAS OTOMATIS</b>\nID: <code>${reqRow.id}</code>\nBuyer: @${reqRow.buyerUsername}\nTier: <b>${reqRow.targetTier}</b>`
+        );
+      }
+      const freshReq = await prisma.membershipRequest.findUnique({ where: { id: reqRow.id } });
+      return res.json({
+        ok: true,
+        paid: true,
+        request: freshReq,
+        buyer: out?.buyer ? sanitizeBuyer(out.buyer) : undefined,
+      });
+    }
+    return res.json({ ok: true, paid: false });
+  } catch (err) {
+    return res.json({ ok: false, paid: false, error: err.message });
+  }
+});
+
+app.post('/api/buyer/gift-cards/:id/check-qris', async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    const isAdmin = isValidAdminRequest(req, cfg);
+    const buyer = isAdmin ? null : await getBuyerFromReq(req);
+    if (!isAdmin && !buyer) {
+      return res.status(401).json({ ok: false, error: 'Wajib login.' });
+    }
+    const gc = await prisma.giftCard.findUnique({
+      where: { id: String(req.params.id || '') },
+    });
+    if (!gc || (!isAdmin && gc.buyerId !== buyer.id)) {
+      return res.status(404).json({ ok: false, error: 'Gift Card tidak ditemukan.' });
+    }
+    if (gc.status !== 'Pending') {
+      return res.json({ ok: true, paid: gc.status === 'Approved', giftCard: gc });
+    }
+    const meta = await getQrisPaymentMeta(gc.id);
+    const expectedAmount = Number(meta?.totalTransfer || gc.amount || 0);
+    const detector = await queryShopeePayDetector({
+      invoiceId: gc.id,
+      amount: expectedAmount,
+      createdAt: gc.createdAt,
+    });
+    if (!detector.configured) {
+      return res.json({ ok: true, paid: false, reason: 'DETECTOR_NOT_CONFIGURED' });
+    }
+    if (detector.authExpired) {
+      return res.json({ ok: true, paid: false, authExpired: true });
+    }
+    if (detector.paid) {
+      const updatedGc = await approveGiftCard(gc.id, 'shopeepay-detector');
+      if (updatedGc) {
+        await sendTelegramAlert(
+          `✅ <b>GIFT CARD QRIS LUNAS OTOMATIS</b>\nID: <code>${gc.id}</code>\nBuyer: @${gc.buyerUsername}\nNominal: <b>Rp ${Number(gc.amount).toLocaleString('id-ID')}</b>`
+        );
+      }
+      const freshGc = await prisma.giftCard.findUnique({ where: { id: gc.id } });
+      return res.json({ ok: true, paid: true, giftCard: freshGc });
+    }
     return res.json({ ok: true, paid: false });
   } catch (err) {
     return res.json({ ok: false, paid: false, error: err.message });

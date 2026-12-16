@@ -99,6 +99,14 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig._bannedBuyers === 'object'
         ? saved.membershipConfig._bannedBuyers
         : {},
+    gameOrder: Array.isArray(saved.membershipConfig?._gameOrder)
+      ? saved.membershipConfig._gameOrder
+      : [],
+    qrisPaymentMeta:
+      saved.membershipConfig?._qrisPaymentMeta &&
+      typeof saved.membershipConfig._qrisPaymentMeta === 'object'
+        ? saved.membershipConfig._qrisPaymentMeta
+        : {},
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -152,6 +160,11 @@ async function saveConfig(partial) {
     _bannedBuyers:
       merged.bannedBuyers && typeof merged.bannedBuyers === 'object'
         ? merged.bannedBuyers
+        : {},
+    _gameOrder: Array.isArray(merged.gameOrder) ? merged.gameOrder : [],
+    _qrisPaymentMeta:
+      merged.qrisPaymentMeta && typeof merged.qrisPaymentMeta === 'object'
+        ? merged.qrisPaymentMeta
         : {},
   };
 
@@ -346,28 +359,35 @@ async function approveDeposit(depositId) {
     if (!dep) return { error: 'NOT_FOUND' };
     if (dep.status !== 'Pending') return { error: 'ALREADY_PROCESSED', deposit: dep };
 
-    const buyer = await tx.buyer.findUnique({ where: { id: dep.buyerId } });
-    if (!buyer) return { error: 'BUYER_NOT_FOUND' };
+    const upd = await tx.deposit.updateMany({
+      where: { id: depositId, status: 'Pending' },
+      data: { status: 'Sukses' },
+    });
+    if (upd.count === 0) {
+      const latest = await tx.deposit.findUnique({ where: { id: depositId } });
+      return { error: 'ALREADY_PROCESSED', deposit: latest || dep };
+    }
 
-    await tx.buyer.update({
+    const buyer = await tx.buyer.findUnique({ where: { id: dep.buyerId } });
+    if (!buyer) throw new Error('BUYER_NOT_FOUND');
+
+    const updatedBuyer = await tx.buyer.update({
       where: { id: dep.buyerId },
       data: { balance: { increment: Number(dep.amount || 0) } },
     });
 
-    const updated = await tx.deposit.update({
-      where: { id: depositId },
-      data: { status: 'Sukses' },
-    });
-
-    return { deposit: updated };
+    const updated = await tx.deposit.findUnique({ where: { id: depositId } });
+    return { deposit: updated, buyer: updatedBuyer };
   });
 }
 
 async function rejectDeposit(depositId) {
-  return prisma.deposit.update({
-    where: { id: depositId },
+  const upd = await prisma.deposit.updateMany({
+    where: { id: depositId, status: 'Pending' },
     data: { status: 'Ditolak' },
   });
+  if (upd.count === 0) return null;
+  return prisma.deposit.findUnique({ where: { id: depositId } });
 }
 
 // --- Site Settings (Pengaturan Dinamis Toko, Banner, Flash Sale & Telegram) ---
@@ -1278,10 +1298,12 @@ async function approveMembershipRequest(id, adminUsername = 'admin') {
   return prisma.$transaction(async (tx) => {
     const reqRow = await tx.membershipRequest.findUnique({ where: { id: String(id) } });
     if (!reqRow || reqRow.status !== 'Pending') return null;
-    const updatedReq = await tx.membershipRequest.update({
-      where: { id: reqRow.id },
+    const upd = await tx.membershipRequest.updateMany({
+      where: { id: reqRow.id, status: 'Pending' },
       data: { status: 'Approved' },
     });
+    if (upd.count === 0) return null;
+    const updatedReq = await tx.membershipRequest.findUnique({ where: { id: reqRow.id } });
     const updatedBuyer = await tx.buyer.update({
       where: { id: reqRow.buyerId },
       data: { membershipTier: reqRow.targetTier },
@@ -1351,10 +1373,12 @@ async function approveGiftCard(id, adminUsername = 'admin') {
     const gc = await tx.giftCard.findUnique({ where: { id: String(id) } });
     if (!gc || gc.status !== 'Pending') return null;
     const code = gc.code || generateGiftCardCode();
-    const updated = await tx.giftCard.update({
-      where: { id: gc.id },
+    const upd = await tx.giftCard.updateMany({
+      where: { id: gc.id, status: 'Pending' },
       data: { status: 'Approved', code },
     });
+    if (upd.count === 0) return null;
+    const updated = await tx.giftCard.findUnique({ where: { id: gc.id } });
     await tx.auditLog.create({
       data: {
         actorRole: 'ADMIN',
@@ -1435,7 +1459,7 @@ async function createCustomGame({
   id,
   name,
   shortName,
-  publisher = 'Non-Digiflazz',
+  publisher = 'Tomsky Shop',
   category = 'Lainnya',
   inputMode = 'via_login',
   helperText = '',
@@ -1467,7 +1491,7 @@ async function createCustomGame({
     isManualGame: true,
     inputMode: cleanMode,
     shortName: String(shortName || name).trim(),
-    publisher: String(publisher || 'Non-Digiflazz').trim(),
+    publisher: String(publisher || 'Tomsky Shop').trim(),
     category: String(category || 'Lainnya').trim(),
     badge: isViaLogin ? 'Via Login' : cleanCheckSku ? 'Cek ID' : 'Manual',
     needsServer: !isViaLogin && Boolean(serverLabel),
@@ -1516,7 +1540,7 @@ async function updateCustomGame(id, patch = {}) {
     adminEdited: true,
     inputMode: cleanMode,
     shortName: String(patch.shortName || cleanName || prev.shortName || existing.name).trim(),
-    publisher: patch.publisher !== undefined ? String(patch.publisher || 'Non-Digiflazz').trim() : prev.publisher,
+    publisher: patch.publisher !== undefined ? String(patch.publisher || 'Tomsky Shop').trim() : prev.publisher,
     category: patch.category !== undefined ? String(patch.category || 'Lainnya').trim() : prev.category,
     badge: prev.isAutoDigiflazzGame ? (prev.badge || 'Baru') : isViaLogin ? 'Via Login' : cleanCheckSku ? 'Cek ID' : 'Manual',
     needsServer: !isViaLogin && Boolean(cleanServer),
@@ -1619,6 +1643,30 @@ function maskEmailForDisplay(input) {
   return `${s.slice(0, 2)}***`;
 }
 
+async function saveQrisPaymentMeta(id, meta) {
+  const cfg = await getConfig();
+  const prev = cfg.qrisPaymentMeta && typeof cfg.qrisPaymentMeta === 'object' ? cfg.qrisPaymentMeta : {};
+  const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+  const next = {};
+  for (const [k, v] of Object.entries(prev)) {
+    if (v && Number(v.createdAt || 0) >= cutoff) {
+      next[k] = v;
+    }
+  }
+  next[String(id)] = {
+    totalTransfer: Number(meta?.totalTransfer || 0),
+    uniqueCode: Number(meta?.uniqueCode || 0),
+    createdAt: Date.now(),
+  };
+  await saveConfig({ qrisPaymentMeta: next });
+}
+
+async function getQrisPaymentMeta(id) {
+  const cfg = await getConfig();
+  const map = cfg.qrisPaymentMeta && typeof cfg.qrisPaymentMeta === 'object' ? cfg.qrisPaymentMeta : {};
+  return map[String(id)] || null;
+}
+
 module.exports = {
   IS_SERVERLESS,
   prisma,
@@ -1693,4 +1741,6 @@ module.exports = {
   encryptLoginVault,
   decryptLoginVault,
   maskEmailForDisplay,
+  saveQrisPaymentMeta,
+  getQrisPaymentMeta,
 };
