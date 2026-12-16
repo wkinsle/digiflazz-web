@@ -717,10 +717,62 @@ function renderFlashSaleSection() {
   });
 }
 
+function renderPopularGamesStrip() {
+  const sec = $('#popular-section');
+  const grid = $('#popular-games-grid');
+  if (!sec || !grid) return;
+  const active = (state.games || []).filter((g) => !g.disabled);
+  const q = state.searchQuery.trim();
+  if (!active.length || q) {
+    sec.hidden = true;
+    return;
+  }
+  const priorityIds = [
+    'mobile-legends',
+    'mlbb-gift-skin',
+    'mlbb-via-login',
+    'free-fire',
+    'pubg-mobile',
+    'valorant',
+  ];
+  const picked = [];
+  for (const pid of priorityIds) {
+    const found = active.find((g) => g.id === pid);
+    if (found) picked.push(found);
+  }
+  for (const g of active) {
+    if (picked.length >= 6) break;
+    if (!picked.some((x) => x.id === g.id)) picked.push(g);
+  }
+  sec.hidden = picked.length === 0;
+  grid.innerHTML = picked
+    .slice(0, 6)
+    .map((g, idx) => {
+      const thumb = g.thumbnail || `/images/games/${g.id}.jpg`;
+      return `
+        <article class="popular-card" data-game-id="${escapeHtml(g.id)}" style="animation-delay:${idx * 55}ms;">
+          <div class="popular-card-bg" style="background-image:url('${escapeHtml(thumb)}');"></div>
+          <img class="popular-card-thumb" src="${escapeHtml(thumb)}" alt="${escapeHtml(g.name)}" onerror="this.src='/images/logo.png'" />
+          <div class="popular-card-info">
+            <h4>${escapeHtml(g.shortName || g.name)}</h4>
+            <small>${escapeHtml(g.publisher || g.category || 'Instan')}</small>
+          </div>
+          <span class="popular-card-badge">${escapeHtml(g.badge || 'Populer')}</span>
+        </article>
+      `;
+    })
+    .join('');
+
+  grid.querySelectorAll('.popular-card').forEach((card) => {
+    card.addEventListener('click', () => openGameOrder(card.dataset.gameId));
+  });
+}
+
 // --- Buyer Storefront ---
 function renderGamesGrid() {
-  // Render Flash Sale strip
+  // Render Flash Sale strip & Popular strip
   renderFlashSaleSection();
+  renderPopularGamesStrip();
 
   const grid = $('#games-grid');
   const q = state.searchQuery.trim().toLowerCase();
@@ -3987,6 +4039,34 @@ function applyLanguage(lang) {
 
 // --- Event Listeners ---
 document.addEventListener('DOMContentLoaded', () => {
+  // Populate ambient particles (ochistore-style subtle snowfall/glow)
+  const particleHost = $('#ambient-particles');
+  if (particleHost && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const dots = [];
+    for (let i = 0; i < 18; i++) {
+      const left = ((i * 37) % 98) + 1;
+      const size = (i % 3) * 1.5 + 2.5;
+      const dur = 8 + (i % 6) * 2.2;
+      const delay = -((i * 1.3) % 12);
+      dots.push(
+        `<span class="ambient-dot" style="left:${left}%;width:${size}px;height:${size}px;animation-duration:${dur}s;animation-delay:${delay}s;"></span>`
+      );
+    }
+    particleHost.innerHTML = dots.join('');
+  }
+
+  // Ctrl+K / Cmd+K quick focus to game search
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+      e.preventDefault();
+      navigateRoute('/');
+      const searchEl = $('#buyer-search-input');
+      if (searchEl) {
+        searchEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        searchEl.focus();
+      }
+    }
+  });
   // Deteksi Inspect Element / F12 / Eksploitasi (hanya untuk non-Admin)
   let lastSecAlertAt = 0;
   let lastSecReportAt = 0;
@@ -4182,6 +4262,20 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#buyer-search-input').addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     renderGamesGrid();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 'k') {
+      e.preventDefault();
+      const searchEl = $('#buyer-search-input');
+      if (searchEl) {
+        navigateRoute('/');
+        setTimeout(() => {
+          searchEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          searchEl.focus();
+        }, 60);
+      }
+    }
   });
 
   $$('.cat-pill').forEach((pill) =>

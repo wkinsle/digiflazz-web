@@ -985,15 +985,34 @@ code, pre {
   border-radius: 16px;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.28s ease;
   display: flex;
   flex-direction: column;
+  animation: cardReveal 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .game-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(20, 184, 166, 0.55);
-  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.32);
+  transform: translateY(-6px) scale(1.03) rotate(-1.2deg);
+  border-color: rgba(20, 184, 166, 0.9);
+  box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.5), 0 18px 36px rgba(16, 185, 129, 0.22);
+}
+
+.game-card-banner::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 65%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.22) 50%, transparent 80%);
+  transform: skewX(-18deg);
+  z-index: 2;
+  pointer-events: none;
+  transition: left 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.game-card:hover .game-card-banner::before {
+  left: 150%;
 }
 
 .game-card-banner {
@@ -2980,7 +2999,286 @@ body.light-theme .margin-bar {
   -webkit-overflow-scrolling: touch;
 }
 
+/* === Ochistore-inspired UI/UX Polish & Animations === */
+@keyframes ambientFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) scale(0.9);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.55;
+  }
+  88% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(24px, 108vh, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes floatAura {
+  0%, 100% {
+    transform: translateY(0px);
+    box-shadow: 0 8px 24px rgba(16, 185, 129, 0.35), 0 0 0 0 rgba(20, 184, 166, 0.45);
+  }
+  50% {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 30px rgba(16, 185, 129, 0.45), 0 0 0 6px rgba(20, 184, 166, 0);
+  }
+}
+
+@keyframes pulsePing {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 8px rgba(52, 211, 153, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  }
+}
+
+@keyframes auroraShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.ambient-particles {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.ambient-dot {
+  position: absolute;
+  top: -12px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(167, 243, 208, 0.85) 0%, rgba(20, 184, 166, 0.15) 70%, transparent 100%);
+  animation: ambientFall linear infinite;
+  will-change: transform, opacity;
+}
+
+body.light-theme .ambient-particles {
+  display: none;
+}
+
+.site-header,
+.main-container,
+.site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.hero-card,
+.flash-sale-wrap {
+  position: relative;
+  box-shadow: 0 10px 34px rgba(2, 6, 23, 0.45), 0 0 0 1px rgba(20, 184, 166, 0.18);
+  transition: box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.flash-sale-wrap {
+  background: linear-gradient(125deg, rgba(16, 185, 129, 0.12), rgba(15, 23, 42, 0.92), rgba(245, 158, 11, 0.1));
+  background-size: 200% 200%;
+  animation: auroraShift 8s ease infinite;
+}
+
+.footer-dot,
+.fcs-dot,
+.floating-cs-dot {
+  animation: pulsePing 2s infinite;
+}
+
+/* Popular Now! Horizontal Dual-Layer Cards */
+.popular-section {
+  margin: 18px 0 16px;
+}
+
+.popular-games-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.popular-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  overflow: hidden;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.85);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+  animation: cardReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.popular-card-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(10px) brightness(0.32);
+  transform: scale(1.15);
+  z-index: 0;
+  transition: transform 0.35s ease, filter 0.35s ease;
+}
+
+.popular-card:hover {
+  transform: translateY(-3px) scale(1.015);
+  border-color: rgba(20, 184, 166, 0.85);
+  box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.45), 0 12px 26px rgba(16, 185, 129, 0.2);
+}
+
+.popular-card:hover .popular-card-bg {
+  transform: scale(1.22);
+  filter: blur(7px) brightness(0.4);
+}
+
+.popular-card-thumb {
+  position: relative;
+  z-index: 1;
+  width: 54px;
+  height: 54px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.popular-card-info {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  flex: 1;
+}
+
+.popular-card-info h4 {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popular-card-info small {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  color: #cbd5e1;
+}
+
+.popular-card-badge {
+  position: relative;
+  z-index: 1;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(52, 211, 153, 0.4);
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+body.light-theme .popular-card {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+body.light-theme .popular-card-bg {
+  filter: blur(12px) opacity(0.16);
+}
+
+body.light-theme .popular-card-info h4 {
+  color: #0f172a;
+}
+
+body.light-theme .popular-card-info small {
+  color: #475569;
+}
+
+/* Floating Chat CS Pill */
+.floating-cs-btn {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #10b981, #0d9488);
+  color: #ffffff !important;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-decoration: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  animation: floatAura 3.2s ease-in-out infinite;
+  transition: transform 0.2s ease, filter 0.2s ease;
+}
+
+.floating-cs-btn:hover {
+  filter: brightness(1.08);
+  transform: scale(1.05);
+}
+
+.floating-cs-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ecfdf5;
+}
+
+@media (max-width: 900px) {
+  .popular-games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .popular-games-grid {
+    grid-template-columns: 1fr;
+  }
+  .floating-cs-btn {
+    right: 12px;
+    bottom: 12px;
+    padding: 9px 13px;
+    font-size: 0.78rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-particles,
+  .ambient-dot,
+  .game-card,
+  .popular-card,
+  .flash-sale-wrap,
+  .floating-cs-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 @media (max-width: 768px) {
+
   .container {
     padding-left: 12px;
     padding-right: 12px;
@@ -3605,5 +3903,189 @@ body.light-theme .flash-stock-bar {
   }
   .products-grid {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* --- OchiStore-Inspired Animations, Ambient Particles & Floating CS --- */
+@keyframes cardReveal {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tomskySnowfall {
+  0% {
+    transform: translateY(-10vh) translateX(0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.7;
+  }
+  85% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(108vh) translateX(24px);
+    opacity: 0;
+  }
+}
+
+@keyframes floatAura {
+  0%, 100% {
+    transform: translateY(0);
+    box-shadow: 0 10px 26px rgba(16, 185, 129, 0.35), 0 0 0 0 rgba(20, 184, 166, 0.45);
+  }
+  50% {
+    transform: translateY(-5px);
+    box-shadow: 0 16px 32px rgba(16, 185, 129, 0.45), 0 0 0 8px rgba(20, 184, 166, 0);
+  }
+}
+
+@keyframes pingDot {
+  0% {
+    transform: scale(0.9);
+    opacity: 1;
+  }
+  75%, 100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+@keyframes flashBoltPulse {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.18) rotate(-8deg);
+  }
+}
+
+.ambient-particles {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.ambient-particles span {
+  position: absolute;
+  top: -20px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(45, 212, 191, 0.55);
+  box-shadow: 0 0 8px rgba(20, 184, 166, 0.7);
+  animation: tomskySnowfall 14s linear infinite;
+}
+
+.ambient-particles span:nth-child(1) { left: 6%; animation-duration: 12s; animation-delay: 0s; }
+.ambient-particles span:nth-child(2) { left: 14%; animation-duration: 16s; animation-delay: 2s; width: 3px; height: 3px; }
+.ambient-particles span:nth-child(3) { left: 23%; animation-duration: 11s; animation-delay: 4s; }
+.ambient-particles span:nth-child(4) { left: 32%; animation-duration: 15s; animation-delay: 1s; width: 5px; height: 5px; }
+.ambient-particles span:nth-child(5) { left: 41%; animation-duration: 13s; animation-delay: 5s; }
+.ambient-particles span:nth-child(6) { left: 50%; animation-duration: 17s; animation-delay: 3s; width: 3px; height: 3px; }
+.ambient-particles span:nth-child(7) { left: 60%; animation-duration: 12s; animation-delay: 6s; }
+.ambient-particles span:nth-child(8) { left: 69%; animation-duration: 14s; animation-delay: 2.5s; width: 5px; height: 5px; }
+.ambient-particles span:nth-child(9) { left: 77%; animation-duration: 16s; animation-delay: 0.8s; }
+.ambient-particles span:nth-child(10) { left: 85%; animation-duration: 11.5s; animation-delay: 4.5s; width: 3px; height: 3px; }
+.ambient-particles span:nth-child(11) { left: 92%; animation-duration: 15.5s; animation-delay: 1.5s; }
+.ambient-particles span:nth-child(12) { left: 97%; animation-duration: 13.5s; animation-delay: 7s; }
+
+body.light-theme .ambient-particles {
+  display: none;
+}
+
+.flash-bolt {
+  display: inline-block;
+  animation: flashBoltPulse 1.6s ease-in-out infinite;
+}
+
+.flash-card {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.flash-card:hover {
+  transform: translateY(-4px) scale(1.02) rotate(0.8deg);
+  border-color: rgba(20, 184, 166, 0.85);
+  box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.45), 0 14px 30px rgba(16, 185, 129, 0.2);
+}
+
+.cat-pill {
+  transition: transform 0.2s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cat-pill:hover {
+  transform: translateY(-2px);
+}
+
+.cat-pill.active {
+  box-shadow: 0 0 16px rgba(20, 184, 166, 0.35);
+}
+
+.floating-cs-btn {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #10b981, #0d9488);
+  color: #042f2e;
+  font-weight: 800;
+  font-size: 0.82rem;
+  letter-spacing: 0.03em;
+  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  animation: floatAura 3s ease-in-out infinite;
+  transition: transform 0.2s ease;
+}
+
+.floating-cs-btn:hover {
+  transform: scale(1.06);
+}
+
+.fcs-dot {
+  position: relative;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ecfdf5;
+}
+
+.fcs-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #ecfdf5;
+  animation: pingDot 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@media (max-width: 640px) {
+  .floating-cs-btn {
+    right: 12px;
+    bottom: 14px;
+    padding: 8px 13px;
+    font-size: 0.76rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-particles,
+  .game-card,
+  .flash-bolt,
+  .floating-cs-btn,
+  .fcs-dot::after {
+    animation: none !important;
   }
 }

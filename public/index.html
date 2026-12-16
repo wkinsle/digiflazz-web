@@ -9,11 +9,17 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="icon" type="image/png" href="/images/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=1.5.0" />
+  <link rel="stylesheet" href="/styles.css?v=1.6.0" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
+  <!-- Ambient Falling Particles Layer (like ochistore.id) -->
+  <div id="ambient-particles" class="ambient-particles" aria-hidden="true"></div>
+  <div class="ambient-particles" aria-hidden="true">
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+    <span></span><span></span><span></span><span></span><span></span><span></span>
+  </div>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand" id="brand-home" role="button" tabindex="0">
@@ -172,6 +178,13 @@
             <strong>Layanan sedang disiapkan.</strong>
           </div>
           <button type="button" id="btn-buyer-goto-admin" hidden></button>
+        </div>
+
+        <div id="popular-section" class="popular-section">
+          <div class="section-heading" style="margin-top:4px;">
+            <h3>&#128293; Populer Sekarang!</h3>
+          </div>
+          <div id="popular-games-grid" class="popular-games-grid"></div>
         </div>
 
         <div class="category-pills" id="buyer-category-pills">
@@ -2081,7 +2094,7 @@
       </div>
 
       <div class="footer-bottom">
-        <span>&copy; 2026 Tomsky Shop &bull; v1.5.0. All rights reserved.</span>
+        <span>&copy; 2026 Tomsky Shop &bull; v1.6.0. All rights reserved.</span>
         <div class="footer-links">
           <a href="#/">Beranda</a>
           <a href="#/profile">Profil &amp; Riwayat</a>
@@ -2153,6 +2166,11 @@
     </div>
   </div>
 
-  <script src="/app.js?v=1.5.0"></script>
+  <a href="https://wa.me/6281284290477" target="_blank" rel="noopener noreferrer" class="floating-cs-btn" aria-label="Chat CS WhatsApp">
+    <span class="fcs-dot" aria-hidden="true"></span>
+    <span>💬 CHAT CS</span>
+  </a>
+
+  <script src="/app.js?v=1.6.0"></script>
 </body>
 </html>
