@@ -3248,20 +3248,112 @@ body.light-theme .popular-card-info small {
 }
 
 @media (max-width: 900px) {
+  .order-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .order-left,
+  .order-right {
+    display: contents;
+  }
+  .order-left > .panel:first-child {
+    order: 1;
+  }
+  .order-right > .panel {
+    order: 2;
+  }
+  .order-left > .panel:last-child {
+    order: 3;
+  }
   .popular-games-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
   }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 600px) {
   .popular-games-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .popular-card {
+    padding: 8px 9px;
+    gap: 8px;
+    border-radius: 12px;
+  }
+  .popular-card-thumb {
+    width: 42px;
+    height: 42px;
+    border-radius: 8px;
+  }
+  .popular-card-info h4 {
+    font-size: 0.78rem;
+  }
+  .popular-card-info small {
+    font-size: 0.68rem;
+  }
+  .popular-card-badge {
+    display: none;
+  }
+  .category-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+  .category-pills::-webkit-scrollbar {
+    display: none;
+  }
+  .cat-pill {
+    flex-shrink: 0;
+    font-size: 0.78rem;
+    padding: 6px 12px;
+  }
+  .games-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 9px !important;
+  }
+  .game-card {
+    border-radius: 12px;
+  }
+  .game-card-banner {
+    height: 98px !important;
+    padding: 6px !important;
+  }
+  .game-card-body {
+    padding: 8px 9px !important;
+  }
+  .game-card h3 {
+    font-size: 0.78rem !important;
+    line-height: 1.25;
+  }
+  .game-card p {
+    font-size: 0.66rem !important;
+  }
+  .game-card-foot {
+    padding: 6px 9px !important;
+  }
+  .game-card-meta {
+    display: none;
+  }
+  .game-card-cta {
+    font-size: 0.68rem !important;
+    width: 100%;
+    text-align: center;
   }
   .floating-cs-btn {
     right: 12px;
     bottom: 12px;
     padding: 9px 13px;
     font-size: 0.78rem;
+  }
+}
+
+@media (max-width: 375px) {
+  .games-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 

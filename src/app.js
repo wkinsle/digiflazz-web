@@ -2923,6 +2923,18 @@ app.get('/api/payment-accounts', (_req, res) => {
 });
 
 // --- Helper: Dispatch Idempotent ke Supplier Digiflazz ---
+const SELLER_FOLLOW_IDS = {
+  bingkong: '52174747',
+  biistillearning: '52174747',
+  quenitoj: '70264205',
+  scared: '86597245',
+  aerichandesu: '236776730',
+  valter: '78682209',
+  van: '342011068',
+  woolwich: '107809328',
+  'いちご': '1519421508',
+};
+
 function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
   const meta = tx.raw?.orderFormMeta || {};
   const isVilog = Boolean(meta.isViaLogin || tx.raw?.loginVault);
@@ -2972,10 +2984,12 @@ function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
   if (meta.extraInput) {
     lines.push(`• *${meta.extraLabel || 'Input Tambahan'}:* ${meta.extraInput}`);
   }
+  const followId = followNick ? SELLER_FOLLOW_IDS[followNick.toLowerCase()] || '' : '';
   lines.push(
     '',
-    '⚠️ *PENTING:* Harap segera *follow kembali* akun pengirim dengan nickname:',
-    `👉 *${followNick || '(Akan diinfokan Admin melalui WhatsApp)'}*`,
+    '⚠️ *PENTING:* Harap segera *follow kembali* akun pengirim berikut:',
+    `👉 *Nickname:* *${followNick || '(Akan diinfokan Admin melalui WhatsApp)'}*`,
+    ...(followId ? [`🆔 *ID Akun:* \`${followId}\``] : []),
     '',
     'Jika sudah follow kembali, silakan tunggu proses pengiriman sesuai antrean. Terima kasih! 🙏',
     '*Tomsky Shop*'
