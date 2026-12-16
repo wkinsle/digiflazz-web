@@ -77,6 +77,7 @@ const {
   maskEmailForDisplay,
   saveQrisPaymentMeta,
   getQrisPaymentMeta,
+  upsertOchiStoreProduct,
 } = require('./storage');
 const {
   GAMES_CATALOG,
@@ -91,8 +92,16 @@ const {
   requestDeposit,
 } = require('./digiflazz');
 const { createIpaymuPayment, checkIpaymuTransaction } = require('./ipaymu');
+const {
+  ochiBalance,
+  ochiProducts,
+  ochiVariants,
+  ochiCheckout,
+  ochiOrderStatus,
+} = require('./ochistore');
 const QRCode = require('qrcode');
 const { buildDynamic: buildDynamicQris, isValid: isValidQris } = require('./qris');
+const { DEFAULT_DROPDOWN_TEMPLATES } = require('./dropdownTemplates');
 
 const app = express();
 
@@ -756,6 +765,7 @@ app.get('/api/buyer/me', async (req, res) => {
   if (!buyer) {
     return res.status(401).json({ ok: false, error: 'Sesi buyer tidak valid.' });
   }
+  await expireStaleBuyerOrders(buyer.id).catch(() => {});
   const [cfg, deposits, initialTxs, membershipRequests, giftCards] = await Promise.all([
     getConfig(),
     listDeposits({ buyerId: buyer.id }),
@@ -1610,6 +1620,8 @@ app.get('/api/config', async (req, res) => {
         profitMarginValue: Number(cfg.profitMarginValue ?? 15),
         membershipConfig: cfg.membershipConfig || {},
         flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+        promoPopup: cfg.promoPopup || { enabled: false },
+        popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
         gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
         disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
         turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
@@ -1642,8 +1654,16 @@ app.get('/api/config', async (req, res) => {
       disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
       flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+      promoPopup: cfg.promoPopup || { enabled: false },
+      popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
       gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
       sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
+      hasOchiStoreApiKey: Boolean(cfg.ochistoreApiKey),
+      ochiStoreApiKeyMasked: cfg.ochistoreApiKey
+        ? cfg.ochistoreApiKey.slice(0, 4) + '••••••••' + cfg.ochistoreApiKey.slice(-4)
+        : '',
+      ochiStoreProxyUrl: cfg.ochistoreProxyUrl || '',
+      hasOchiStoreProxyKey: Boolean(cfg.ochistoreProxyKey),
       googleClientId: cfg.googleClientId || '',
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
       hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
@@ -1728,8 +1748,37 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
   if (typeof body.sheetsWebhookUrl === 'string') {
     patch.sheetsWebhookUrl = body.sheetsWebhookUrl.trim();
   }
+  if (typeof body.ochistoreApiKey === 'string' && body.ochistoreApiKey.trim() !== '') {
+    patch.ochistoreApiKey = body.ochistoreApiKey.trim();
+  }
+  if (typeof body.ochistoreProxyUrl === 'string') {
+    patch.ochistoreProxyUrl = body.ochistoreProxyUrl.trim();
+  }
+  if (typeof body.ochistoreProxyKey === 'string' && body.ochistoreProxyKey.trim() !== '') {
+    patch.ochistoreProxyKey = body.ochistoreProxyKey.trim();
+  }
   if (Array.isArray(body.gameOrder)) {
     patch.gameOrder = body.gameOrder.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  if (Array.isArray(body.popularGameIds)) {
+    patch.popularGameIds = body.popularGameIds.map((x) => String(x || '').trim()).filter(Boolean);
+  }
+  if (body.promoPopup && typeof body.promoPopup === 'object') {
+    const pp = body.promoPopup;
+    const allowedTargets = ['game', 'topup', 'membership', 'giftcard', 'pricelist', 'url'];
+    const tType = String(pp.targetType || 'game').trim().toLowerCase();
+    patch.promoPopup = {
+      enabled: Boolean(pp.enabled),
+      badge: String(pp.badge || 'PROMO SPESIAL').trim(),
+      title: String(pp.title || '').trim(),
+      subtitle: String(pp.subtitle || '').trim(),
+      imageUrl: String(pp.imageUrl || '').trim(),
+      ctaText: String(pp.ctaText || 'Lihat Promo Sekarang').trim() || 'Lihat Promo Sekarang',
+      targetType: allowedTargets.includes(tType) ? tType : 'game',
+      targetGameId: String(pp.targetGameId || '').trim(),
+      targetUrl: String(pp.targetUrl || '').trim(),
+      version: String(Date.now()),
+    };
   }
 
   const updated = await saveConfig(patch);
@@ -1860,6 +1909,7 @@ function normalizeDropdownConfig(raw = {}) {
           .map((x) => x.trim())
           .filter(Boolean);
   return {
+    groupName: String(raw?.groupName || '').trim(),
     label1: String(raw?.label1 || '').trim(),
     options1: toArr(raw?.options1),
     label2: String(raw?.label2 || '').trim(),
@@ -1868,6 +1918,259 @@ function normalizeDropdownConfig(raw = {}) {
     diamond: Math.max(0, Math.round(Number(raw?.diamond || 0))),
   };
 }
+
+// --- Admin: Koneksi & Sync Produk OchiStore (Roblox Username, dll) ---
+function getOchiOpts(cfg) {
+  return {
+    apiKey: cfg?.ochistoreApiKey || '',
+    proxyUrl: cfg?.ochistoreProxyUrl || '',
+    proxyKey: cfg?.ochistoreProxyKey || '',
+  };
+}
+
+app.post('/api/admin/ochistore/balance', requireAdminToken, async (_req, res) => {
+  try {
+    const cfg = await getConfig();
+    if (!cfg.ochistoreApiKey) {
+      return res.status(400).json({ ok: false, error: 'API Key OchiStore belum diisi.' });
+    }
+    const r = await ochiBalance(getOchiOpts(cfg));
+    if (!r.ok) {
+      return res.status(r.status || 400).json({
+        ok: false,
+        error: r.json?.message || `Gagal cek saldo OchiStore (HTTP ${r.status}).`,
+        raw: r.json,
+      });
+    }
+    return res.json({
+      ok: true,
+      balance: Number(r.json?.data?.balance || 0),
+      raw: r.json,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal koneksi OchiStore: ${err.message}` });
+  }
+});
+
+app.post('/api/admin/ochistore/products', requireAdminToken, async (_req, res) => {
+  try {
+    const cfg = await getConfig();
+    if (!cfg.ochistoreApiKey) {
+      return res.status(400).json({ ok: false, error: 'API Key OchiStore belum diisi.' });
+    }
+    const r = await ochiProducts(getOchiOpts(cfg));
+    if (!r.ok) {
+      return res.status(r.status || 400).json({
+        ok: false,
+        error: r.json?.message || `Gagal ambil daftar produk OchiStore (HTTP ${r.status}).`,
+      });
+    }
+    return res.json({
+      ok: true,
+      products: Array.isArray(r.json?.data) ? r.json.data : [],
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.post('/api/admin/ochistore/sync-roblox', requireAdminToken, async (req, res) => {
+  try {
+    const cfg = await getConfig();
+    if (!cfg.ochistoreApiKey) {
+      return res.status(400).json({ ok: false, error: 'API Key OchiStore belum diisi di Pengaturan.' });
+    }
+    const opts = getOchiOpts(cfg);
+    const prodRes = await ochiProducts(opts);
+    if (!prodRes.ok) {
+      return res.status(prodRes.status || 400).json({
+        ok: false,
+        error: prodRes.json?.message || `Gagal mengambil list produk OchiStore (HTTP ${prodRes.status}).`,
+      });
+    }
+    const allProds = Array.isArray(prodRes.json?.data) ? prodRes.json.data : [];
+    const reqCode = String(req.body?.productCode || '').trim().toLowerCase();
+    let matchedProd = reqCode
+      ? allProds.find((p) => String(p.code || '').trim().toLowerCase() === reqCode)
+      : null;
+    if (!matchedProd) {
+      matchedProd =
+        allProds.find((p) => {
+          const n = `${p.name || ''} ${p.code || ''}`.toLowerCase();
+          return n.includes('roblox') && n.includes('username');
+        }) ||
+        allProds.find((p) => {
+          const n = `${p.name || ''} ${p.code || ''}`.toLowerCase();
+          return n.includes('roblox') && !n.includes('login');
+        });
+    }
+    if (!matchedProd) {
+      return res.status(404).json({
+        ok: false,
+        error: 'Produk Roblox Username tidak ditemukan di daftar produk OchiStore.',
+        availableProducts: allProds.map((p) => ({ code: p.code, name: p.name })),
+      });
+    }
+
+    const varRes = await ochiVariants({ ...opts, code: matchedProd.code });
+    if (!varRes.ok) {
+      return res.status(varRes.status || 400).json({
+        ok: false,
+        error: varRes.json?.message || `Gagal mengambil varian ${matchedProd.code} (HTTP ${varRes.status}).`,
+      });
+    }
+    const variants = Array.isArray(varRes.json?.data) ? varRes.json.data : [];
+    const firstInput = Array.isArray(matchedProd.inputs) && matchedProd.inputs[0] ? matchedProd.inputs[0] : {};
+    const firstInputName = String(firstInput.name || 'username').trim() || 'username';
+    const firstInputTitle = String(firstInput.title || 'Username Roblox').trim() || 'Username Roblox';
+
+    const gameId = 'roblox-username';
+    const inputFields = {
+      isCustomGame: true,
+      isManualGame: false,
+      isOchiStoreGame: true,
+      inputMode: 'id_server',
+      shortName: 'Roblox Username',
+      publisher: 'Roblox Corporation',
+      category: 'RPG',
+      badge: 'Instan',
+      needsServer: false,
+      needsPassword: false,
+      needsExtra: false,
+      idLabel: firstInputTitle,
+      serverLabel: '',
+      extraLabel: '',
+      helperText: 'Masukkan Username Roblox Anda (tanpa password) • Proses Otomatis.',
+      customerNoFormat: 'id_only',
+      defaultCheckSku: '',
+    };
+
+    const existingGame = await prisma.game.findUnique({ where: { id: gameId } });
+    if (!existingGame) {
+      await prisma.game.create({
+        data: {
+          id: gameId,
+          name: 'Roblox Username',
+          slug: gameId,
+          thumbnail: '/images/games/roblox.jpg',
+          input_fields: inputFields,
+          is_active: true,
+        },
+      });
+    } else {
+      await prisma.game.update({
+        where: { id: gameId },
+        data: {
+          name: 'Roblox Username',
+          slug: gameId,
+          thumbnail: existingGame.thumbnail || '/images/games/roblox.jpg',
+          input_fields: inputFields,
+          is_active: true,
+        },
+      });
+    }
+
+    const nextOchiMeta = { ...(cfg.ochistoreMeta || {}) };
+    let syncedCount = 0;
+    for (const v of variants) {
+      const vCode = String(v.code || '').trim();
+      if (!vCode) continue;
+      const sku = `OCHI-${vCode}`;
+      const basePrice = Math.max(0, Math.round(Number(v.price || 0)));
+      const sellPrice = calculateSellingPrice(basePrice, cfg);
+      await upsertOchiStoreProduct({
+        game_id: gameId,
+        sku_code: sku,
+        name: String(v.name || vCode).trim(),
+        base_price: basePrice,
+        sell_price: sellPrice,
+        is_active: v.isActive !== false,
+      });
+      nextOchiMeta[sku] = {
+        variantCode: vCode,
+        productCode: matchedProd.code,
+        inputName: firstInputName,
+      };
+      syncedCount += 1;
+    }
+
+    await saveConfig({ ochistoreMeta: nextOchiMeta });
+    return res.json({
+      ok: true,
+      gameId,
+      productCode: matchedProd.code,
+      productName: matchedProd.name,
+      inputName: firstInputName,
+      syncedCount,
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: `Gagal sync OchiStore: ${err.message}` });
+  }
+});
+
+app.get('/api/admin/dropdown-templates', requireAdminToken, async (_req, res) => {
+  const cfg = await getConfig();
+  const templates =
+    Array.isArray(cfg.dropdownTemplates) && cfg.dropdownTemplates.length > 0
+      ? cfg.dropdownTemplates
+      : DEFAULT_DROPDOWN_TEMPLATES;
+  res.json({ ok: true, templates });
+});
+
+app.post('/api/admin/dropdown-templates', requireAdminToken, async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const label = String(req.body?.label || '').trim() || `Pilih (${name})`;
+  const diamond = Math.max(0, Math.round(Number(req.body?.diamond || 0)));
+  const rawOptions = req.body?.options;
+  const options = Array.isArray(rawOptions)
+    ? rawOptions.map((x) => String(x || '').trim()).filter(Boolean)
+    : String(rawOptions || '')
+        .split(/\r?\n/)
+        .map((x) => x.trim())
+        .filter(Boolean);
+
+  if (!name || options.length === 0) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Nama template dan minimal 1 opsi dropdown wajib diisi.',
+    });
+  }
+
+  const cleanId =
+    String(req.body?.id || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-|-$/g, '') ||
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-|-$/g, '') ||
+    `tpl-${Date.now()}`;
+
+  const cfg = await getConfig();
+  const list = Array.isArray(cfg.dropdownTemplates)
+    ? [...cfg.dropdownTemplates]
+    : [...DEFAULT_DROPDOWN_TEMPLATES];
+  const tpl = { id: cleanId, name, label, diamond, options };
+  const idx = list.findIndex((t) => t.id === cleanId);
+  if (idx !== -1) list[idx] = tpl;
+  else list.unshift(tpl);
+
+  await saveConfig({ dropdownTemplates: list });
+  return res.json({ ok: true, template: tpl, templates: list });
+});
+
+app.delete('/api/admin/dropdown-templates/:id', requireAdminToken, async (req, res) => {
+  const cleanId = String(req.params.id || '').trim();
+  const cfg = await getConfig();
+  const list = Array.isArray(cfg.dropdownTemplates)
+    ? [...cfg.dropdownTemplates]
+    : [...DEFAULT_DROPDOWN_TEMPLATES];
+  const next = list.filter((t) => t.id !== cleanId);
+  await saveConfig({ dropdownTemplates: next });
+  return res.json({ ok: true, templates: next });
+});
 
 app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
   const [cfg, rawProducts] = await Promise.all([getConfig(), listAllProducts()]);
@@ -1913,7 +2216,7 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
     });
     if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
       const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0) {
+      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0 || dd.groupName) {
         const cfg = await getConfig();
         const nextDd = { ...(cfg.productDropdowns || {}), [created.sku_code]: dd };
         await saveConfig({ productDropdowns: nextDd });
@@ -1946,7 +2249,7 @@ app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
       const cfg = await getConfig();
       const nextDd = { ...(cfg.productDropdowns || {}) };
       const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0) {
+      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0 || dd.groupName) {
         nextDd[updated.sku_code] = dd;
       } else {
         delete nextDd[updated.sku_code];
@@ -2504,6 +2807,7 @@ function getAllGamesMerged(dbGames = []) {
     .map((dg) => {
       const f = dg.input_fields || {};
       const isAutoDf = Boolean(f.isAutoDigiflazzGame);
+      const isOchiGame = Boolean(f.isOchiStoreGame);
       return {
         id: dg.id,
         name: dg.name,
@@ -2515,14 +2819,15 @@ function getAllGamesMerged(dbGames = []) {
               ? dg.name
               : 'Tomsky Shop',
         category: f.category || (isAutoDf ? 'Voucher & Lainnya' : 'Lainnya'),
-        badge: f.badge || (isAutoDf ? 'Baru' : f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
-        accent: isAutoDf ? '#14b8a6' : '#8b5cf6',
+        badge: f.badge || (isAutoDf ? 'Baru' : isOchiGame ? 'Instan' : f.inputMode === 'via_login' ? 'Via Login' : 'Manual'),
+        accent: isAutoDf || isOchiGame ? '#14b8a6' : '#8b5cf6',
         icon: (f.shortName || dg.name || 'GM').slice(0, 3).toUpperCase(),
         thumbnail: dg.thumbnail || '',
         brandKeywords: Array.isArray(f.brandKeywords) ? f.brandKeywords : [],
         isCustomGame: Boolean(f.isCustomGame),
         isAutoDigiflazzGame: isAutoDf,
-        isManualGame: isAutoDf ? false : true,
+        isOchiStoreGame: isOchiGame,
+        isManualGame: isAutoDf || isOchiGame ? false : f.isManualGame !== undefined ? Boolean(f.isManualGame) : true,
         inputMode: f.inputMode || (isAutoDf ? 'id_server' : 'via_login'),
         needsServer: Boolean(f.needsServer),
         needsPassword: Boolean(f.needsPassword),
@@ -2639,12 +2944,21 @@ app.get('/api/store/games', async (req, res) => {
         };
       });
 
-    // Gabungkan produk Manual (non-Digiflazz) untuk game ini
+    // Gabungkan produk Manual & OchiStore untuk game ini
     for (const mp of dbProducts || []) {
-      if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
+      if (
+        mp.game_id === game.id &&
+        (mp.provider_type === 'MANUAL' || mp.provider_type === 'OCHISTORE') &&
+        !seenSkus.has(mp.sku_code)
+      ) {
         const mBase = Number(mp.base_price || 0);
-        let mSell = isAdmin && mBase > 0 ? mBase : Number(mp.sell_price || 0);
-        if (!isAdmin && discountPct > 0) {
+        let mSell =
+          isAdmin && mBase > 0
+            ? mBase
+            : mp.provider_type === 'OCHISTORE' && !mp.is_custom_price && mBase > 0
+              ? calculateSellingPrice(mBase, cfg, discountPct)
+              : Number(mp.sell_price || 0);
+        if (!isAdmin && discountPct > 0 && (mp.is_custom_price || mp.provider_type === 'MANUAL')) {
           const mMemberDisc = Math.round(mSell * (1 - discountPct / 100));
           mSell = mBase > 0 ? Math.max(mBase + 1, mMemberDisc) : Math.max(0, mMemberDisc);
         }
@@ -2668,10 +2982,10 @@ app.get('/api/store/games', async (req, res) => {
           buyer_sku_code: mp.sku_code,
           product_name: mp.name,
           image_url: mp.image_url || '',
-          provider_type: 'MANUAL',
+          provider_type: mp.provider_type,
           category: game.category,
           brand: game.shortName,
-          type: 'Manual',
+          type: mp.provider_type === 'OCHISTORE' ? 'Otomatis' : 'Manual',
           base_price: mBase,
           sell_price: mSell,
           original_price: mSell < mOrig ? mOrig : null,
@@ -2778,9 +3092,13 @@ app.get('/api/price-table', async (_req, res) => {
     }
 
     for (const mp of dbProducts || []) {
-      if (mp.game_id === game.id && mp.provider_type === 'MANUAL' && !seenSkus.has(mp.sku_code)) {
+      if (
+        mp.game_id === game.id &&
+        (mp.provider_type === 'MANUAL' || mp.provider_type === 'OCHISTORE') &&
+        !seenSkus.has(mp.sku_code)
+      ) {
         const basePrice = Number(mp.base_price || 0);
-        const customSell = Number(mp.sell_price || 0);
+        const customSell = mp.is_custom_price || mp.provider_type === 'MANUAL' ? Number(mp.sell_price || 0) : null;
         rows.push({
           game_id: game.id,
           game_name: game.shortName || game.name,
@@ -3036,66 +3354,106 @@ const SELLER_FOLLOW_IDS = {
   'いちご': '1519421508',
 };
 
-function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
-  const meta = tx.raw?.orderFormMeta || {};
-  const isVilog = Boolean(meta.isViaLogin || tx.raw?.loginVault);
-  const buyerName = tx.buyerUsername || 'Kak';
+function buildManualOrderDetailLines(tx, meta = {}) {
   const gameTitle = meta.gameName || tx.gameName || 'Game';
   const prodTitle = tx.product_name || tx.buyer_sku_code || '-';
   const inv = tx.provider_ref_id || tx.invoice_number || '-';
-  const followNick = String(followNickname || tx.raw?.followNickname || '').trim();
-
-  if (isVilog) {
-    const lines = [
-      `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎮`,
-      '',
-      'Pembayaran Anda untuk pesanan *Via Login (Vilog)* telah terverifikasi dan *sedang dalam proses pengerjaan* oleh tim kami:',
-      `• *Invoice:* ${inv}`,
-      `• *Game:* ${gameTitle}`,
-      `• *Produk:* ${prodTitle}`,
-      `• *${meta.idLabel || 'Akun Login'}:* ${meta.userId || tx.target_account || '-'}`,
-    ];
-    if (meta.extraInput) {
-      lines.push(`• *${meta.extraLabel || 'Catatan'}:* ${meta.extraInput}`);
-    }
-    lines.push(
-      '',
-      'Mohon tetap pantau *WhatsApp* Anda karena Admin kami akan segera menghubungi Anda untuk konfirmasi verifikasi / permintaan login ke akun Anda. Pastikan akun siap diproses ya Kak. 🙏',
-      '',
-      'Terima kasih,',
-      '*Tomsky Shop*'
-    );
-    return lines.join('\n');
-  }
-
   const lines = [
-    `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎁`,
-    '',
-    `Pembayaran Anda telah terverifikasi dan pesanan *${gameTitle}* sedang diproses sesuai format data orderan Anda:`,
     `• *Invoice:* ${inv}`,
+    `• *Game:* ${gameTitle}`,
+    ...(meta.groupName ? [`• *Kategori:* ${meta.groupName}`] : []),
     `• *Produk:* ${prodTitle}`,
-    `• *${meta.idLabel || 'User ID'}:* ${meta.userId || tx.target_account || '-'}`,
   ];
+  if (meta.dropdown1Value) {
+    lines.push(`• *${meta.dropdown1Label || 'Variasi'}:* ${meta.dropdown1Value}`);
+  }
+  if (meta.dropdown2Value) {
+    lines.push(`• *${meta.dropdown2Label || 'Opsi'}:* ${meta.dropdown2Value}`);
+  }
+  lines.push(`• *${meta.idLabel || 'User ID'}:* ${meta.userId || tx.target_account || '-'}`);
   if (meta.zoneId) {
     lines.push(`• *${meta.serverLabel || 'Server / Zone ID'}:* ${meta.zoneId}`);
   }
   if (meta.nickname || tx.verifiedNickname) {
     lines.push(`• *Nickname:* ${meta.nickname || tx.verifiedNickname}`);
   }
-  if (meta.extraInput) {
-    lines.push(`• *${meta.extraLabel || 'Input Tambahan'}:* ${meta.extraInput}`);
+  const noteVal = meta.extraInputRaw || (!meta.dropdown1Value && !meta.dropdown2Value ? meta.extraInput : '');
+  if (noteVal) {
+    lines.push(`• *${meta.extraLabel || 'Catatan / Info Tambahan'}:* ${noteVal}`);
   }
-  const followId = followNick ? SELLER_FOLLOW_IDS[followNick.toLowerCase()] || '' : '';
-  lines.push(
+  return lines;
+}
+
+function buildManualOrderBuyerWaMessage(tx, followNickname = '') {
+  const meta = tx.raw?.orderFormMeta || {};
+  const isVilog = Boolean(meta.isViaLogin || tx.raw?.loginVault);
+  const buyerName = tx.buyerUsername || 'Kak';
+  const gameTitle = meta.gameName || tx.gameName || 'Game';
+  const prodTitle = tx.product_name || tx.buyer_sku_code || '-';
+  const followNick = String(followNickname || tx.raw?.followNickname || '').trim();
+  const detailLines = buildManualOrderDetailLines(tx, meta);
+
+  if (isVilog) {
+    return [
+      `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎮`,
+      '',
+      'Pembayaran Anda untuk pesanan *Via Login (Vilog)* telah terverifikasi dan *sedang dalam proses pengerjaan* oleh tim kami:',
+      ...detailLines,
+      '',
+      'Mohon tetap pantau *WhatsApp* Anda karena Admin kami akan segera menghubungi Anda untuk konfirmasi verifikasi / permintaan login ke akun Anda. Pastikan akun siap diproses ya Kak. 🙏',
+      '',
+      'Terima kasih,',
+      '*Tomsky Shop*',
+    ].join('\n');
+  }
+
+  const giftDetectText = `${gameTitle} ${prodTitle} ${tx.gameId || ''} ${meta.groupName || ''}`.toLowerCase();
+  const isGiftSkin =
+    Boolean(followNick) ||
+    giftDetectText.includes('gift') ||
+    giftDetectText.includes('skin');
+
+  if (isGiftSkin) {
+    const followId = followNick ? SELLER_FOLLOW_IDS[followNick.toLowerCase()] || '' : '';
+    return [
+      `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎁`,
+      '',
+      `Pembayaran Anda telah terverifikasi dan pesanan *${gameTitle}* sedang diproses sesuai format data orderan Anda:`,
+      ...detailLines,
+      '',
+      '⚠️ *PENTING:* Harap segera *follow kembali* akun pengirim berikut:',
+      `👉 *Nickname:* *${followNick || '(Akan diinfokan Admin melalui WhatsApp)'}*`,
+      ...(followId ? [`🆔 *ID Akun:* \`${followId}\``] : []),
+      '',
+      'Jika sudah follow kembali, silakan tunggu proses pengiriman sesuai antrean. Terima kasih! 🙏',
+      '*Tomsky Shop*',
+    ].join('\n');
+  }
+
+  return [
+    `Halo Kak *${buyerName}*, terima kasih telah berbelanja di *Tomsky Shop*! 🎮`,
     '',
-    '⚠️ *PENTING:* Harap segera *follow kembali* akun pengirim berikut:',
-    `👉 *Nickname:* *${followNick || '(Akan diinfokan Admin melalui WhatsApp)'}*`,
-    ...(followId ? [`🆔 *ID Akun:* \`${followId}\``] : []),
+    `Pembayaran Anda telah terverifikasi dan pesanan *${gameTitle}* sedang *diproses* oleh tim kami:`,
+    ...detailLines,
     '',
-    'Jika sudah follow kembali, silakan tunggu proses pengiriman sesuai antrean. Terima kasih! 🙏',
-    '*Tomsky Shop*'
-  );
-  return lines.join('\n');
+    'Kami akan mengirimkan informasi selanjutnya melalui WhatsApp apabila pesanan sudah selesai diproses. Terima kasih atas kesabarannya! 🙏',
+    '*Tomsky Shop*',
+  ].join('\n');
+}
+
+function buildManualOrderCompletedWaMessage(tx) {
+  const meta = tx.raw?.orderFormMeta || {};
+  const buyerName = tx.buyerUsername || 'Kak';
+  const detailLines = buildManualOrderDetailLines(tx, meta);
+  return [
+    `Halo Kak *${buyerName}*, pesanan Anda di *Tomsky Shop* sudah *SELESAI* diproses! ✅`,
+    '',
+    ...detailLines,
+    ...(tx.sn ? [`• *SN / Ref:* \`${tx.sn}\``] : []),
+    ...(tx.message ? [`• *Catatan Admin:* ${tx.message}`] : []),
+    '',
+    'Silakan cek akun Anda ya Kak. Terima kasih sudah order di *Tomsky Shop*! 🙏',
+  ].join('\n');
 }
 
 async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'system', opts = {}) {
@@ -3160,7 +3518,7 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
       status: 'Diproses Manual oleh Admin',
       message: followNick
         ? `Diproses manual — follow kembali nickname: ${followNick}`
-        : 'Produk non-Digiflazz — silakan proses manual dan update SN jika sudah selesai.',
+        : 'Pesanan manual — silakan proses dan update SN jika sudah selesai.',
       ...(nextRaw ? { raw: nextRaw } : {}),
     });
     const buyerWa = String(locked.buyerContact || '').trim();
@@ -3181,6 +3539,89 @@ async function dispatchOrderToDigiflazzIdempotent(refId, cfg, actorName = 'syste
       followNick
     );
     return { ok: true, manualFulfillment: true, waNotif, transaction: updatedManual };
+  }
+
+  // Jika produk berasal dari supplier OchiStore (provider_type === 'OCHISTORE')
+  if (dbProd && dbProd.provider_type === 'OCHISTORE') {
+    if (!cfg.ochistoreApiKey) {
+      const updated = await updateTransactionRecord(refId, {
+        flow_status: 'FAILED',
+        order_status: 'FAILED',
+        status: 'Gagal',
+        message: 'API Key OchiStore belum diatur oleh Admin.',
+      });
+      return { ok: false, transaction: updated, reason: 'OCHISTORE_NOT_CONFIGURED' };
+    }
+    const ochiOpts = getOchiOpts(cfg);
+    try {
+      const balRes = await ochiBalance(ochiOpts);
+      const ochiSaldo = Number(balRes.json?.data?.balance ?? -1);
+      if (balRes.ok && ochiSaldo >= 0 && basePrice > 0 && ochiSaldo < basePrice) {
+        const updated = await updateTransactionRecord(refId, {
+          flow_status: 'FAILED',
+          order_status: 'FAILED',
+          status: 'Gagal (Saldo Supplier Kurang)',
+          message: `Saldo OchiStore (${ochiSaldo}) tidak cukup untuk modal (${basePrice}).`,
+        });
+        return { ok: false, transaction: updated, reason: 'INSUFFICIENT_SUPPLIER_BALANCE' };
+      }
+
+      const ochiMeta = cfg.ochistoreMeta?.[locked.buyer_sku_code] || {};
+      const variantCode =
+        ochiMeta.variantCode || String(locked.buyer_sku_code || '').replace(/^OCHI-/, '');
+      const inputName = ochiMeta.inputName || 'username';
+      const siteBase = String(process.env.PUBLIC_SITE_URL || 'https://tomsky.my.id')
+        .trim()
+        .replace(/\/$/, '');
+      const callbackUrl = `${siteBase}/webhook/ochistore`;
+
+      const upstream = await ochiCheckout({
+        ...ochiOpts,
+        code: variantCode,
+        referenceNumber: locked.provider_ref_id,
+        qty: 1,
+        inputs: [{ name: inputName, value: String(locked.target_account || '').trim() }],
+        callbackUrl,
+        callbackType: 'API',
+      });
+
+      if (!upstream.ok || upstream.json?.error) {
+        const errMsg = upstream.json?.message || `Checkout OchiStore gagal (HTTP ${upstream.status}).`;
+        const updated = await updateTransactionRecord(refId, {
+          flow_status: 'FAILED',
+          order_status: 'FAILED',
+          status: 'Gagal',
+          message: errMsg,
+          raw: { ...(locked.raw || {}), ochistoreError: upstream.json },
+        });
+        return { ok: false, transaction: updated, reason: errMsg };
+      }
+
+      const invNum = String(upstream.json?.data?.invoiceNumber || '').trim();
+      const updated = await updateTransactionRecord(refId, {
+        flow_status: 'PROCESSING',
+        order_status: 'PROCESSING',
+        status: 'Pending',
+        message: upstream.json?.message || 'Diproses otomatis via supplier',
+        raw: {
+          ...(locked.raw || {}),
+          ochistoreInvoice: invNum,
+          ochistoreResponse: upstream.json,
+        },
+      });
+      await sendTelegramAlert(
+        `⚡ <b>ORDER OTOMATIS (ROBLOX / SUPPLIER)</b>\nInvoice: <code>${refId}</code>\nSupplier Inv: <code>${invNum || '-'}</code>\nProduk: ${locked.product_name}\nTujuan: <code>${locked.target_account}</code>`
+      );
+      return { ok: true, transaction: updated };
+    } catch (err) {
+      const updated = await updateTransactionRecord(refId, {
+        flow_status: 'FAILED',
+        order_status: 'FAILED',
+        status: 'Gagal',
+        message: `Gagal menghubungi supplier: ${err.message}`,
+      });
+      return { ok: false, transaction: updated, reason: err.message };
+    }
   }
 
   // Proteksi Keuangan 2: Cek saldo supplier cukup sebelum hit transaksi
@@ -3343,15 +3784,22 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
+    const prodDdCfg = cfg.productDropdowns?.[skuClean] || {};
     const orderFormMeta = {
       isManualOrder,
       isViaLogin,
       gameName: game?.name || '',
+      groupName: String(prodDdCfg.groupName || '').trim(),
+      dropdown1Label: prodDdCfg.label1 || game?.dropdownLabel || 'Variasi',
+      dropdown1Value: dd1,
+      dropdown2Label: prodDdCfg.label2 || game?.dropdown2Label || 'Opsi',
+      dropdown2Value: dd2,
       idLabel: game?.idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID'),
       userId: isViaLogin ? maskEmailForDisplay(loginEmail) : String(userId || '').trim(),
       serverLabel: game?.serverLabel || '',
       zoneId: String(zoneId || '').trim(),
       extraLabel: game?.extraLabel || '',
+      extraInputRaw,
       extraInput,
       nickname: String(verifiedNickname || '').trim(),
     };
@@ -3825,6 +4273,16 @@ app.get('/api/orders/:refId/invoice', async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Invoice tidak ditemukan.' });
     }
 
+    if (
+      String(tx.flow_status || '').toUpperCase() === 'PENDING_PAYMENT' &&
+      String(tx.payment_status || '').toUpperCase() === 'PENDING' &&
+      tx.expires_at &&
+      new Date(tx.expires_at) < new Date()
+    ) {
+      await expireStaleBuyerOrders(tx.user_id || null).catch(() => {});
+      tx = await findTransactionByRefId(req.params.refId);
+    }
+
     if (String(tx.flow_status || '').toUpperCase() === 'PROCESSING') {
       const synced = await syncPendingPaidTransactions([tx], cfg);
       if (synced) {
@@ -3927,6 +4385,34 @@ app.post('/api/orders/:refId/check-qris', async (req, res) => {
     const tx = await findTransactionByRefId(req.params.refId);
     if (!tx || (!isAdmin && tx.user_id !== buyer.id)) {
       return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+    }
+
+    if (
+      tx.flow_status === 'PENDING_PAYMENT' &&
+      tx.expires_at &&
+      new Date(tx.expires_at) < new Date()
+    ) {
+      await prisma.transaction.updateMany({
+        where: {
+          provider_ref_id: tx.provider_ref_id,
+          flow_status: 'PENDING_PAYMENT',
+          payment_status: 'PENDING',
+        },
+        data: {
+          flow_status: 'EXPIRED',
+          payment_status: 'EXPIRED',
+          order_status: 'FAILED',
+          status: 'Dibatalkan (Kedaluwarsa 30 Menit)',
+          message: 'Pesanan dibatalkan otomatis karena melewati batas waktu pembayaran 30 menit (tanpa refund).',
+        },
+      });
+      const expiredTx = await findTransactionByRefId(tx.provider_ref_id);
+      return res.json({
+        ok: true,
+        paid: false,
+        expired: true,
+        transaction: sanitizeTxForBuyer(expiredTx),
+      });
     }
 
     if (tx.flow_status !== 'PENDING_PAYMENT') {
@@ -4176,6 +4662,12 @@ app.post('/api/admin/orders/:refId/confirm', requireAdminToken, async (req, res)
     if (confirmRes.error === 'NOT_FOUND') {
       return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
     }
+    if (confirmRes.error === 'EXPIRED') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Pesanan sudah kedaluwarsa (>30 menit) dan otomatis dibatalkan.',
+      });
+    }
     if (confirmRes.error) {
       return res.status(409).json({
         ok: false,
@@ -4287,6 +4779,12 @@ app.post('/api/admin/orders/:ref_id/acc', requireMuseApiKey, async (req, res) =>
       adminUsername: `${actor} (WhatsApp via Muse)`,
       ipAddress: req.ip,
     });
+    if (confirmRes.error === 'EXPIRED') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Pesanan sudah kedaluwarsa (>30 menit) dan otomatis dibatalkan.',
+      });
+    }
     if (confirmRes.error) {
       return res.status(409).json({
         ok: false,
@@ -4677,6 +5175,17 @@ app.delete('/api/admin/orders/:refId/credentials', requireAdminToken, async (req
 app.post('/api/admin/orders/:refId/complete', requireAdminToken, async (req, res) => {
   const tx = await findTransactionByRefId(req.params.refId);
   if (!tx) return res.status(404).json({ ok: false, error: 'Order tidak ditemukan.' });
+  if (
+    tx.payment_status !== 'PAID' ||
+    ['PENDING_PAYMENT', 'PAYMENT_UPLOADED', 'EXPIRED', 'REJECTED'].includes(
+      String(tx.flow_status || '').toUpperCase()
+    )
+  ) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Order belum dibayar / belum diverifikasi Admin. Gunakan tombol Konfirmasi atau Tolak, bukan Complete/Refund.',
+    });
+  }
   const action = String(req.body?.action || 'success').toLowerCase();
   const sn = String(req.body?.sn || '').trim();
   const message = String(req.body?.message || '').trim();
@@ -4710,11 +5219,17 @@ app.post('/api/admin/orders/:refId/complete', requireAdminToken, async (req, res
     newValue: { sn: updated.sn },
   });
   await sendManualOrderToGoogleSheets(updated, 'MANUAL_ORDER_SUCCESS');
-  return res.json({ ok: true, message: 'Order manual ditandai Sukses!', transaction: updated });
+  const buyerWa = String(updated.buyerContact || '').trim();
+  let waNotif = { ok: false, skipped: true };
+  if (buyerWa) {
+    waNotif = await sendFonnteBuyerMessage(buyerWa, buildManualOrderCompletedWaMessage(updated));
+  }
+  return res.json({ ok: true, message: 'Order manual ditandai Sukses!', transaction: updated, waNotif });
 });
 
 // --- Daftar Semua Transaksi (Admin Only!) ---
 app.get('/api/transactions', requireAdminToken, async (req, res) => {
+  await expireStaleBuyerOrders().catch(() => {});
   const refId = req.query.ref_id ? String(req.query.ref_id).trim() : '';
   const [cfg, initialList, manualProds] = await Promise.all([
     getConfig(),
@@ -4802,11 +5317,16 @@ async function handleIncomingWebhook(req, res) {
     payload: req.body || {},
   });
 
-  // Sync matching transaction if ref_id is present (jangan pernah mundurkan status SUCCESS)
+  // Sync matching transaction if ref_id is present (hanya untuk order PAID & sudah dispatch ke supplier)
   const d = req.body?.data;
-  if (d && d.ref_id) {
+  if (d && d.ref_id && (!secret || signatureStatus === 'valid')) {
     const existingTx = await findTransactionByRefId(d.ref_id);
-    if (existingTx && existingTx.flow_status !== 'SUCCESS') {
+    if (
+      existingTx &&
+      existingTx.payment_status === 'PAID' &&
+      existingTx.supplier_dispatched === true &&
+      existingTx.flow_status !== 'SUCCESS'
+    ) {
       const nextStatus = d.status || existingTx.status;
       const mappedOrderStatus = mapDigiflazzStatusToOrderStatus(nextStatus);
       const nextFlowStatus =
@@ -4847,6 +5367,71 @@ async function handleIncomingWebhook(req, res) {
 app.post('/webhook/digiflazz', handleIncomingWebhook);
 app.post('/api/webhook', handleIncomingWebhook);
 
+app.post('/webhook/ochistore', async (req, res) => {
+  try {
+    const body = req.body || {};
+    await createWebhookLog({
+      event_type: 'ochistore',
+      signature_valid: true,
+      payload: body,
+      received_at: new Date().toISOString(),
+    }).catch(() => {});
+
+    const refId = String(body.reference_number || body.referenceNumber || '').trim();
+    const statusCode = String(body.status_code || body.statusCode || '').trim().toUpperCase();
+    const statusDesc = String(body.status_desc || body.statusDesc || '').trim();
+    const voucher = String(body.voucher || '').trim();
+    const nickname = String(body.nickname || '').trim();
+
+    if (!refId) {
+      return res.status(400).json({ ok: false, error: 'reference_number wajib diisi.' });
+    }
+    const existing = await findTransactionByRefId(refId);
+    if (!existing) {
+      return res.status(404).json({ ok: false, error: 'Transaksi tidak ditemukan.' });
+    }
+    if (
+      existing.payment_status !== 'PAID' ||
+      existing.flow_status !== 'PROCESSING' ||
+      (existing.raw?.ochistoreInvoice &&
+        body.invoice_number &&
+        String(existing.raw.ochistoreInvoice) !== String(body.invoice_number))
+    ) {
+      return res.status(409).json({ ok: false, error: 'Status atau invoice supplier tidak cocok.' });
+    }
+
+    const isSuccess = ['SUCCESS', 'SUKSES', 'COMPLETED', 'DONE'].includes(statusCode);
+    const isFailed = ['FAILED', 'GAGAL', 'ERROR', 'CANCELLED', 'CANCELED', 'EXPIRED', 'REFUND'].includes(statusCode);
+    const mappedOrderStatus = isSuccess ? 'SUCCESS' : isFailed ? 'FAILED' : 'PROCESSING';
+    const mappedStatusText = isSuccess ? 'Sukses' : isFailed ? 'Gagal' : 'Pending';
+
+    const updated = await updateTransactionRecord(refId, {
+      status: mappedStatusText,
+      order_status: mappedOrderStatus,
+      flow_status: mappedOrderStatus,
+      sn: voucher || existing.sn,
+      message: statusDesc || existing.message,
+      verifiedNickname: nickname || existing.verifiedNickname,
+      raw: { ...(existing.raw || {}), ochistoreWebhook: body },
+    });
+
+    if (isFailed) {
+      await refundBuyerOrderIfEligible(refId, statusDesc || 'Transaksi gagal dari supplier');
+    }
+
+    broadcastWebhook({
+      type: 'transaction_update',
+      provider: 'ochistore',
+      ref_id: refId,
+      transaction: sanitizeTxForBuyer(updated),
+    });
+
+    return res.json({ ok: true, status: mappedOrderStatus });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // --- Webhook Callback iPaymu ---
 async function handleIpaymuWebhook(req, res) {
   try {
@@ -4869,11 +5454,24 @@ async function handleIpaymuWebhook(req, res) {
     const apiKey = String(process.env.IPAYMU_API_KEY || '').trim();
     const sandbox = process.env.IPAYMU_SANDBOX === 'true';
 
-    let verifiedPaid = statusCode === '1' || statusText === 'berhasil';
+    let verifiedPaid = false;
     if (va && apiKey && trxId) {
       const check = await checkIpaymuTransaction({ va, apiKey, sandbox, transactionId: trxId });
       const st = check.json?.Data?.Status;
-      verifiedPaid = check.ok && (st === 1 || String(st) === '1' || String(check.json?.Data?.StatusDesc || '').toLowerCase() === 'berhasil');
+      const checkRef = String(check.json?.Data?.ReferenceId || '').trim();
+      const statusPaid =
+        check.ok &&
+        (st === 1 ||
+          String(st) === '1' ||
+          String(check.json?.Data?.StatusDesc || '').toLowerCase() === 'berhasil');
+      if (statusPaid && (!checkRef || checkRef === refId)) {
+        verifiedPaid = true;
+      }
+    }
+
+    if (tx.expires_at && new Date(tx.expires_at) < new Date() && tx.flow_status === 'PENDING_PAYMENT') {
+      await expireStaleBuyerOrders(tx.user_id || null).catch(() => {});
+      return res.status(400).json({ ok: false, error: 'Transaksi sudah kedaluwarsa (>30 menit).' });
     }
 
     if (verifiedPaid && tx.flow_status === 'PENDING_PAYMENT') {
@@ -5040,5 +5638,11 @@ app.post('/api/webhooks/ping-digiflazz', requireAdminToken, async (req, res) => 
     });
   }
 });
+
+if (!IS_SERVERLESS) {
+  setInterval(() => {
+    expireStaleBuyerOrders().catch(() => {});
+  }, 60 * 1000).unref();
+}
 
 module.exports = app;

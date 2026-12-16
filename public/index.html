@@ -181,8 +181,9 @@
         </div>
 
         <div id="popular-section" class="popular-section">
-          <div class="section-heading" style="margin-top:4px;">
+          <div class="section-heading" style="margin-top:4px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
             <h3>&#128293; Populer Sekarang!</h3>
+            <button type="button" id="btn-edit-popular-games" class="btn btn-secondary btn-xs" hidden>⚙️ Atur Populer</button>
           </div>
           <div id="popular-games-grid" class="popular-games-grid"></div>
         </div>
@@ -256,12 +257,26 @@
                     <input type="text" id="order-extra-input" placeholder="Masukkan info tambahan" />
                   </div>
                   <div class="field" id="order-dropdown1-field" hidden>
-                    <label for="order-dropdown1-select" id="order-dropdown1-label">Pilih Variasi</label>
-                    <select id="order-dropdown1-select"></select>
+                    <div class="dd-label-row">
+                      <label for="order-dropdown1-select" id="order-dropdown1-label">Pilih Variasi</label>
+                      <button type="button" class="btn-dd-search" data-dd-open="1">🔍 Cari</button>
+                    </div>
+                    <select id="order-dropdown1-select" hidden></select>
+                    <button type="button" class="dd-trigger-btn" id="order-dropdown1-trigger" data-dd-open="1">
+                      <span class="dd-trigger-text" id="order-dropdown1-text">-</span>
+                      <span class="dd-trigger-caret">▾</span>
+                    </button>
                   </div>
                   <div class="field" id="order-dropdown2-field" hidden>
-                    <label for="order-dropdown2-select" id="order-dropdown2-label">Pilih Opsi</label>
-                    <select id="order-dropdown2-select"></select>
+                    <div class="dd-label-row">
+                      <label for="order-dropdown2-select" id="order-dropdown2-label">Pilih Opsi</label>
+                      <button type="button" class="btn-dd-search" data-dd-open="2">🔍 Cari</button>
+                    </div>
+                    <select id="order-dropdown2-select" hidden></select>
+                    <button type="button" class="dd-trigger-btn" id="order-dropdown2-trigger" data-dd-open="2">
+                      <span class="dd-trigger-text" id="order-dropdown2-text">-</span>
+                      <span class="dd-trigger-caret">▾</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1044,6 +1059,27 @@
                     <input type="text" id="new-prod-img" placeholder="https://... (opsional)" />
                     <input type="file" id="new-prod-img-file" accept="image/jpeg,image/png,image/webp" style="margin-top:6px;" />
                   </div>
+                  <datalist id="prod-group-suggestions">
+                    <option value="Sistem 7-8 Hari"></option>
+                    <option value="Preorder"></option>
+                    <option value="Baru Rilis"></option>
+                    <option value="No Delay"></option>
+                    <option value="Instan"></option>
+                  </datalist>
+                  <div class="field">
+                    <label for="new-prod-group-name">Sub-Kategori / Grup Produk <span class="opt">Opsional</span></label>
+                    <input type="text" id="new-prod-group-name" list="prod-group-suggestions" placeholder="Contoh: Sistem 7-8 Hari, Preorder, Baru Rilis" />
+                  </div>
+                  <div class="field" style="background:rgba(15,23,42,0.55);border:1px solid rgba(56,189,248,0.2);border-radius:10px;padding:10px;">
+                    <label for="new-prod-dd-template">Template Dropdown Default <span class="opt">Isi Cepat</span></label>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                      <select id="new-prod-dd-template" style="flex:1;min-width:160px;">
+                        <option value="">-- Pilih Template --</option>
+                      </select>
+                      <button type="button" id="btn-apply-new-prod-tpl-1" class="btn btn-secondary btn-xs">Pakai ke Dropdown 1</button>
+                      <button type="button" id="btn-apply-new-prod-tpl-2" class="btn btn-secondary btn-xs">Pakai ke Dropdown 2</button>
+                    </div>
+                  </div>
                   <div class="form-row-2">
                     <div class="field">
                       <label for="new-prod-dd1-label">Label Dropdown 1 <span class="opt">Opsional</span></label>
@@ -1216,6 +1252,25 @@
                 <div class="field">
                   <label for="pdd-diamond">Jumlah Diamond (DM) <span class="opt">Opsional</span></label>
                   <input type="number" id="pdd-diamond" min="0" placeholder="Contoh: 749" />
+                </div>
+              </div>
+              <div class="field">
+                <label for="pdd-group-name">Sub-Kategori / Grup Produk <span class="opt">Opsional</span></label>
+                <input type="text" id="pdd-group-name" list="prod-group-suggestions" placeholder="Contoh: Sistem 7-8 Hari, Preorder, Baru Rilis" />
+              </div>
+              <div style="background:rgba(15,23,42,0.55);border:1px solid rgba(56,189,248,0.22);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <label for="pdd-template-select" style="font-size:0.78rem;color:var(--text-muted);width:100%;margin:0;">Template Dropdown Tersimpan</label>
+                  <select id="pdd-template-select" style="flex:1;min-width:160px;">
+                    <option value="">-- Pilih Template --</option>
+                  </select>
+                  <button type="button" id="btn-apply-pdd-tpl-1" class="btn btn-secondary btn-xs">Pakai ke DD 1</button>
+                  <button type="button" id="btn-apply-pdd-tpl-2" class="btn btn-secondary btn-xs">Pakai ke DD 2</button>
+                  <button type="button" id="btn-delete-pdd-tpl" class="btn btn-ghost btn-xs" style="color:#f87171;">Hapus Template</button>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                  <input type="text" id="pdd-new-tpl-name" placeholder="Nama template baru (cth: 1089dm / Collector)" style="flex:1;min-width:180px;" />
+                  <button type="button" id="btn-save-pdd-tpl" class="btn btn-secondary btn-xs">💾 Simpan Template</button>
                 </div>
               </div>
               <div class="form-row-2">
@@ -1573,6 +1628,69 @@
                 <button type="button" id="btn-test-sheets" class="btn btn-secondary btn-sm">Tes Kirim Baris</button>
                 <button type="button" id="btn-copy-apps-script" class="btn btn-ghost btn-sm">📋 Salin Kode Apps Script</button>
               </div>
+
+              <div class="divider"></div>
+              <h4>🎉 Popup Promosi (Saat Pertama Buka Website)</h4>
+              <p class="panel-subtitle" style="margin-bottom:10px;">
+                Tampilkan popup promo otomatis saat pengunjung pertama kali membuka website, lengkap dengan foto, info promo, link langsung ke produk/isi saldo/membership, dan tombol Jangan Tampilkan Lagi.
+              </p>
+              <div class="stack-form">
+                <label class="checkbox-row">
+                  <input type="checkbox" id="set-promo-popup-enabled" />
+                  <span>Aktifkan Popup Promosi</span>
+                </label>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="set-promo-popup-badge">Label Badge</label>
+                    <input type="text" id="set-promo-popup-badge" value="PROMO SPESIAL" placeholder="PROMO SPESIAL" />
+                  </div>
+                  <div class="field">
+                    <label for="set-promo-popup-cta">Teks Tombol Aksi</label>
+                    <input type="text" id="set-promo-popup-cta" value="Lihat Promo Sekarang" placeholder="Lihat Promo Sekarang" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="set-promo-popup-title">Judul Promo</label>
+                  <input type="text" id="set-promo-popup-title" placeholder="Contoh: Promo Flash Sale Skin Christmas &amp; Roblox!" />
+                </div>
+                <div class="field">
+                  <label for="set-promo-popup-subtitle">Deskripsi / Keterangan Promo</label>
+                  <textarea id="set-promo-popup-subtitle" rows="2" placeholder="Dapatkan harga termurah + proses otomatis 24/7!"></textarea>
+                </div>
+                <div class="field">
+                  <label for="set-promo-popup-img">Foto / Banner Promo <span class="opt">(URL atau upload gambar)</span></label>
+                  <input type="text" id="set-promo-popup-img" placeholder="https://... atau upload file di bawah" />
+                  <input type="file" id="set-promo-popup-img-file" accept="image/jpeg,image/png,image/webp" style="margin-top:6px;" />
+                  <img id="set-promo-popup-preview" src="" alt="Preview Promo" hidden style="margin-top:8px;max-width:220px;width:100%;border-radius:10px;border:1px solid var(--border);object-fit:cover;" />
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="set-promo-popup-target-type">Tujuan Direct Link Tombol</label>
+                    <select id="set-promo-popup-target-type">
+                      <option value="game">Langsung ke Produk / Game Promo</option>
+                      <option value="topup">Halaman Isi Saldo Wallet</option>
+                      <option value="membership">Halaman Upgrade Membership</option>
+                      <option value="giftcard">Halaman Gift Card</option>
+                      <option value="pricelist">Halaman Daftar Harga</option>
+                      <option value="url">Link Custom / WhatsApp</option>
+                    </select>
+                  </div>
+                  <div class="field" id="set-promo-popup-game-wrap">
+                    <label for="set-promo-popup-game">Pilih Game / Produk Promo</label>
+                    <select id="set-promo-popup-game">
+                      <option value="">-- Pilih Game --</option>
+                    </select>
+                  </div>
+                  <div class="field" id="set-promo-popup-url-wrap" hidden>
+                    <label for="set-promo-popup-url">URL Tujuan Custom</label>
+                    <input type="text" id="set-promo-popup-url" placeholder="https://wa.me/628... atau /#/..." />
+                  </div>
+                </div>
+                <div class="btn-group" style="flex-wrap:wrap;">
+                  <button type="button" id="btn-save-promo-popup" class="btn btn-primary btn-sm">💾 Simpan Popup Promosi</button>
+                  <button type="button" id="btn-preview-promo-popup" class="btn btn-secondary btn-sm">👁️ Preview Popup</button>
+                </div>
+              </div>
             </div>
 
             <div class="panel">
@@ -1703,6 +1821,32 @@
                 </label>
                 <button type="submit" class="btn btn-primary">Simpan Pengaturan API</button>
               </form>
+            </div>
+
+            <div class="panel">
+              <h3>Koneksi API OchiStore (Roblox Username)</h3>
+              <p class="panel-subtitle">Hubungkan akun reseller OchiStore v3 untuk sinkronisasi otomatis produk <strong>Roblox Username</strong> &amp; proses instan.</p>
+              <div class="stack-form" style="margin-top: 14px;">
+                <div class="field">
+                  <label for="cfg-ochi-apikey">API Key OchiStore <span class="opt">(Bearer Token)</span></label>
+                  <input type="password" id="cfg-ochi-apikey" placeholder="Masukkan API Key OchiStore (kosongkan jika tidak mengubah)" />
+                  <small class="field-hint" id="cfg-ochi-apikey-hint"></small>
+                </div>
+                <div class="field">
+                  <label for="cfg-ochi-proxy-url">URL Relay VPS Statis <span class="opt">Opsional (jika pakai IP Whitelist di Netlify)</span></label>
+                  <input type="text" id="cfg-ochi-proxy-url" placeholder="Contoh: http://IP_VPS:3099 (kosongkan jika koneksi langsung)" />
+                </div>
+                <div class="field">
+                  <label for="cfg-ochi-proxy-key">Secret Key Relay VPS <span class="opt">Opsional</span></label>
+                  <input type="password" id="cfg-ochi-proxy-key" placeholder="Harus sama dengan RELAY_KEY di VPS" />
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" id="btn-save-ochi-cfg" class="btn btn-primary btn-sm">Simpan Pengaturan OchiStore</button>
+                  <button type="button" id="btn-ochi-balance" class="btn btn-secondary btn-sm">Cek Saldo OchiStore</button>
+                  <button type="button" id="btn-ochi-sync-roblox" class="btn btn-secondary btn-sm">🔄 Sync Produk Roblox Username</button>
+                </div>
+                <div id="ochi-status-box" class="alert-banner info" hidden style="margin-top:6px;font-size:0.82rem;"></div>
+              </div>
             </div>
 
             <div class="panel">
@@ -2159,6 +2303,64 @@
     </div>
   </div>
 
+  <!-- Admin Modal: Atur Game Populer Sekarang -->
+  <div id="admin-popular-modal" class="modal-backdrop" hidden>
+    <div class="modal-card admin-modal-card" role="dialog" aria-modal="true" style="max-width:480px;">
+      <div class="modal-header">
+        <h3 style="margin:0;">🔥 Atur Game Populer Sekarang</h3>
+        <button type="button" id="btn-close-popular-modal" class="modal-close" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="modal-body admin-modal-body" style="display:flex;flex-direction:column;gap:12px;">
+        <p class="panel-subtitle" style="margin:0;">Pilih game yang tampil di bagian <strong>Populer Sekarang!</strong> dan atur urutannya (maksimal 12 game).</p>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="adm-pop-add-select" style="flex:1;min-width:0;"></select>
+          <button type="button" id="btn-adm-pop-add" class="btn btn-secondary btn-sm">+ Tambah</button>
+        </div>
+        <div id="adm-pop-list" style="display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow-y:auto;"></div>
+      </div>
+      <div class="modal-footer admin-modal-footer">
+        <button type="button" id="btn-cancel-popular-modal" class="btn btn-secondary">Batal</button>
+        <button type="button" id="btn-save-popular-games" class="btn btn-primary">💾 Simpan Populer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Promo Welcome Popup Modal (Muncul Saat Pertama Buka Website) -->
+  <div id="promo-popup-modal" class="modal-backdrop promo-popup-backdrop" hidden>
+    <div class="modal-card promo-popup-card" role="dialog" aria-modal="true" aria-labelledby="promo-popup-title">
+      <button type="button" id="btn-close-promo-popup" class="promo-popup-close" aria-label="Tutup">&times;</button>
+      <div id="promo-popup-img-wrap" class="promo-popup-img-wrap">
+        <img id="promo-popup-img" src="" alt="Promo Tomsky Shop" />
+        <span id="promo-popup-badge" class="promo-popup-badge">PROMO SPESIAL</span>
+      </div>
+      <div class="promo-popup-body">
+        <h3 id="promo-popup-title"></h3>
+        <p id="promo-popup-subtitle"></p>
+        <div class="promo-popup-actions">
+          <label class="promo-popup-dont-show-check">
+            <input type="checkbox" id="chk-promo-popup-dont-show" />
+            <span>Jangan tampilkan lagi</span>
+          </label>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Searchable Dropdown Picker Modal (Buyer Mobile & Desktop) -->
+  <div id="dd-picker-modal" class="modal-backdrop dd-picker-backdrop" hidden>
+    <div class="modal-card dd-picker-card" role="dialog" aria-modal="true" aria-labelledby="dd-picker-title">
+      <div class="modal-header dd-picker-header">
+        <h3 id="dd-picker-title" style="margin:0;">Pilih Variasi</h3>
+        <button type="button" id="btn-close-dd-picker" class="modal-close" aria-label="Tutup">&times;</button>
+      </div>
+      <div class="dd-picker-search-wrap">
+        <input type="search" id="dd-picker-search" placeholder="Ketik nama skin / hero..." autocomplete="off" />
+        <div id="dd-picker-count" class="dd-picker-count"></div>
+      </div>
+      <div id="dd-picker-list" class="dd-picker-list" role="listbox"></div>
+    </div>
+  </div>
+
   <!-- Proof Image Preview Modal -->
   <div id="proof-preview-modal" class="modal-backdrop" hidden>
     <div class="modal-card" style="max-width:520px;">
@@ -2180,6 +2382,6 @@
     <span>💬 CHAT CS</span>
   </a>
 
-  <script src="/app.js?v=1.6.0"></script>
+  <script src="/app.js?v=1.7.1"></script>
 </body>
 </html>

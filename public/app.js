@@ -540,6 +540,15 @@ async function loadConfigAndStore() {
     if ($('#cfg-google-client-id')) {
       $('#cfg-google-client-id').value = state.config.googleClientId || '';
     }
+    if ($('#cfg-ochi-apikey-hint')) {
+      $('#cfg-ochi-apikey-hint').textContent = state.config.hasOchiStoreApiKey
+        ? `API Key OchiStore tersimpan: ${state.config.ochiStoreApiKeyMasked}`
+        : 'Belum ada API Key OchiStore tersimpan.';
+    }
+    if ($('#cfg-ochi-proxy-url')) {
+      $('#cfg-ochi-proxy-url').value = state.config.ochiStoreProxyUrl || '';
+    }
+    populatePromoPopupAdminForm(state.config.promoPopup || {});
     const mc = state.config.membershipConfig || {};
     if ($('#adm-mbr-tom-disc')) $('#adm-mbr-tom-disc').value = mc.tom?.discountPercent ?? 1;
     if ($('#adm-mbr-tom-price')) $('#adm-mbr-tom-price').value = mc.tom?.price ?? 50000;
@@ -565,6 +574,7 @@ async function loadConfigAndStore() {
     if (storeRes.data?.ok) {
       state.games = storeRes.data.games || [];
       renderGamesGrid();
+      populatePromoPopupGamesSelect();
       if (state.pendingOrderGameId) {
         const pendingMatch = state.games.find(
           (g) => g.id === state.pendingOrderGameId || g.slug === state.pendingOrderGameId
@@ -596,6 +606,143 @@ async function loadConfigAndStore() {
   });
 
   await Promise.allSettled([sitePromise, payPromise, cfgPromise, storePromise]);
+  maybeShowInitialPromoPopup();
+}
+
+function populatePromoPopupGamesSelect() {
+  const sel = $('#set-promo-popup-game');
+  if (!sel) return;
+  const prev = sel.value || state.config?.promoPopup?.targetGameId || '';
+  sel.innerHTML =
+    '<option value="">-- Pilih Game --</option>' +
+    (state.games || [])
+      .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.shortName || g.name)}</option>`)
+      .join('');
+  if (prev) sel.value = prev;
+}
+
+function syncPromoPopupTargetInputs() {
+  const type = $('#set-promo-popup-target-type')?.value || 'game';
+  if ($('#set-promo-popup-game-wrap')) $('#set-promo-popup-game-wrap').hidden = type !== 'game';
+  if ($('#set-promo-popup-url-wrap')) $('#set-promo-popup-url-wrap').hidden = type !== 'url';
+}
+
+function populatePromoPopupAdminForm(promo = {}) {
+  if ($('#set-promo-popup-enabled')) $('#set-promo-popup-enabled').checked = Boolean(promo.enabled);
+  if ($('#set-promo-popup-badge')) $('#set-promo-popup-badge').value = promo.badge || 'PROMO SPESIAL';
+  if ($('#set-promo-popup-title')) $('#set-promo-popup-title').value = promo.title || '';
+  if ($('#set-promo-popup-subtitle')) $('#set-promo-popup-subtitle').value = promo.subtitle || '';
+  if ($('#set-promo-popup-img')) $('#set-promo-popup-img').value = promo.imageUrl || '';
+  if ($('#set-promo-popup-cta')) $('#set-promo-popup-cta').value = promo.ctaText || 'Lihat Promo Sekarang';
+  if ($('#set-promo-popup-target-type')) {
+    $('#set-promo-popup-target-type').value = promo.targetType || 'game';
+  }
+  if ($('#set-promo-popup-game') && promo.targetGameId) {
+    $('#set-promo-popup-game').value = promo.targetGameId;
+  }
+  if ($('#set-promo-popup-url')) $('#set-promo-popup-url').value = promo.targetUrl || '';
+  const prevImg = $('#set-promo-popup-preview');
+  if (prevImg) {
+    if (promo.imageUrl) {
+      prevImg.src = promo.imageUrl;
+      prevImg.hidden = false;
+    } else {
+      prevImg.hidden = true;
+    }
+  }
+  syncPromoPopupTargetInputs();
+}
+
+let activePromoPopupData = null;
+let activePromoPopupIsPreview = false;
+
+function closePromoPopupModal() {
+  const modal = $('#promo-popup-modal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  document.body.style.overflow = '';
+}
+
+function navigatePromoPopupTarget(promo) {
+  const t = String(promo?.targetType || 'game').toLowerCase();
+  closePromoPopupModal();
+  if (t === 'game') {
+    if (promo?.targetGameId) openGameOrder(promo.targetGameId);
+    else navigateRoute('/');
+  } else if (t === 'topup') {
+    navigateRoute('/profile/isi-saldo');
+  } else if (t === 'membership') {
+    navigateRoute('/profile/membership');
+  } else if (t === 'giftcard') {
+    navigateRoute('/profile/gift-card');
+  } else if (t === 'pricelist') {
+    navigateRoute('/daftar-harga');
+  } else if (t === 'url') {
+    const rawUrl = String(promo?.targetUrl || '').trim();
+    if (/^https?:\/\//i.test(rawUrl)) {
+      window.open(rawUrl, '_blank', 'noopener,noreferrer');
+    } else if (rawUrl) {
+      navigateRoute(rawUrl);
+    } else {
+      navigateRoute('/');
+    }
+  }
+}
+
+function openPromoPopupModal(promo, { isPreview = false } = {}) {
+  const modal = $('#promo-popup-modal');
+  if (!modal || !promo) return;
+  activePromoPopupData = promo;
+  activePromoPopupIsPreview = Boolean(isPreview);
+
+  const imgWrap = $('#promo-popup-img-wrap');
+  const imgEl = $('#promo-popup-img');
+  const badgeEl = $('#promo-popup-badge');
+  const titleEl = $('#promo-popup-title');
+  const subEl = $('#promo-popup-subtitle');
+  const dontShowChk = $('#chk-promo-popup-dont-show');
+  if (dontShowChk) dontShowChk.checked = false;
+
+  const imgUrl = String(promo.imageUrl || '').trim();
+  if (imgWrap && imgEl) {
+    imgWrap.hidden = !imgUrl;
+    if (imgUrl) imgEl.src = imgUrl;
+  }
+  if (badgeEl) {
+    const b = String(promo.badge || '').trim();
+    badgeEl.textContent = b;
+    badgeEl.hidden = !b;
+  }
+  if (titleEl) {
+    const ttl = String(promo.title || '').trim();
+    titleEl.textContent = ttl;
+    titleEl.hidden = !ttl;
+  }
+  if (subEl) {
+    const sub = String(promo.subtitle || '').trim();
+    subEl.textContent = sub;
+    subEl.hidden = !sub;
+  }
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+}
+
+function maybeShowInitialPromoPopup() {
+  if (state.promoPopupShownThisSession) return;
+  const promo = state.config?.promoPopup;
+  if (!promo || !promo.enabled) return;
+  if (!String(promo.imageUrl || '').trim() && !String(promo.title || '').trim()) return;
+  const h = String(window.location.hash || '').toLowerCase();
+  const p = String(window.location.pathname || '').toLowerCase();
+  if (h.startsWith('#/admin') || p.startsWith('/admin')) return;
+  const dismissedVer = localStorage.getItem('tomsky_promo_popup_dismissed') || '';
+  const curVer = String(promo.version || '1');
+  if (dismissedVer === curVer) return;
+
+  state.promoPopupShownThisSession = true;
+  setTimeout(() => {
+    openPromoPopupModal(promo, { isPreview: false });
+  }, 400);
 }
 
 // --- Flash Sale Section ---
@@ -717,15 +864,18 @@ function renderFlashSaleSection() {
   });
 }
 
-function renderPopularGamesStrip() {
-  const sec = $('#popular-section');
-  const grid = $('#popular-games-grid');
-  if (!sec || !grid) return;
-  const active = (state.games || []).filter((g) => !g.disabled);
-  const q = state.searchQuery.trim();
-  if (!active.length || q) {
-    sec.hidden = true;
-    return;
+function getEffectivePopularGames(activeGames) {
+  const configuredIds = Array.isArray(state.config?.popularGameIds)
+    ? state.config.popularGameIds
+    : [];
+  if (configuredIds.length > 0) {
+    const out = [];
+    for (const pid of configuredIds) {
+      const found = activeGames.find((g) => g.id === pid);
+      if (found && !out.some((x) => x.id === found.id)) out.push(found);
+      if (out.length >= 12) break;
+    }
+    if (out.length > 0) return out;
   }
   const priorityIds = [
     'mobile-legends',
@@ -737,16 +887,32 @@ function renderPopularGamesStrip() {
   ];
   const picked = [];
   for (const pid of priorityIds) {
-    const found = active.find((g) => g.id === pid);
+    const found = activeGames.find((g) => g.id === pid);
     if (found) picked.push(found);
   }
-  for (const g of active) {
+  for (const g of activeGames) {
     if (picked.length >= 6) break;
     if (!picked.some((x) => x.id === g.id)) picked.push(g);
   }
+  return picked.slice(0, 6);
+}
+
+function renderPopularGamesStrip() {
+  const sec = $('#popular-section');
+  const grid = $('#popular-games-grid');
+  if (!sec || !grid) return;
+  if ($('#btn-edit-popular-games')) {
+    $('#btn-edit-popular-games').hidden = !state.adminUnlocked;
+  }
+  const active = (state.games || []).filter((g) => !g.disabled);
+  const q = state.searchQuery.trim();
+  if (!active.length || q) {
+    sec.hidden = true;
+    return;
+  }
+  const picked = getEffectivePopularGames(active);
   sec.hidden = picked.length === 0;
   grid.innerHTML = picked
-    .slice(0, 6)
     .map((g, idx) => {
       const thumb = g.thumbnail || `/images/games/${g.id}.jpg`;
       return `
@@ -1039,7 +1205,8 @@ function renderOrderProducts() {
     (p) =>
       !q ||
       p.product_name.toLowerCase().includes(q) ||
-      p.buyer_sku_code.toLowerCase().includes(q)
+      p.buyer_sku_code.toLowerCase().includes(q) ||
+      String(p.dropdownConfig?.groupName || '').toLowerCase().includes(q)
   );
 
   const emptyEl = $('#order-products-empty');
@@ -1057,23 +1224,47 @@ function renderOrderProducts() {
     return;
   }
 
-  grid.innerHTML = list
-    .map((p) => {
-      const selected = state.selectedProduct?.buyer_sku_code === p.buyer_sku_code;
-      return `
-        <div class="product-card ${selected ? 'selected' : ''} ${!p.is_active ? 'disabled' : ''}" data-sku="${escapeHtml(p.buyer_sku_code)}">
-          ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" style="width:40px;height:40px;border-radius:8px;object-fit:cover;margin-bottom:6px;" />` : ''}
-          <div class="prod-name">${escapeHtml(p.product_name)}</div>
-          ${!p.is_active ? '<div class="prod-sku">(Sedang Gangguan)</div>' : ''}
-          <div class="prod-price">
-            ${p.original_price ? `<span class="prod-orig-price">${formatRp(p.original_price)}</span>` : ''}
-            ${formatRp(p.sell_price)}
-            ${p.isAdminCostPrice ? '<span class="admin-cost-pill">Modal</span>' : ''}
-          </div>
+  const renderProductCardHtml = (p) => {
+    const selected = state.selectedProduct?.buyer_sku_code === p.buyer_sku_code;
+    return `
+      <div class="product-card ${selected ? 'selected' : ''} ${!p.is_active ? 'disabled' : ''}" data-sku="${escapeHtml(p.buyer_sku_code)}">
+        ${p.image_url ? `<img src="${escapeHtml(p.image_url)}" alt="" style="width:40px;height:40px;border-radius:8px;object-fit:cover;margin-bottom:6px;" />` : ''}
+        <div class="prod-name">${escapeHtml(p.product_name)}</div>
+        ${!p.is_active ? '<div class="prod-sku">(Sedang Gangguan)</div>' : ''}
+        <div class="prod-price">
+          ${p.original_price ? `<span class="prod-orig-price">${formatRp(p.original_price)}</span>` : ''}
+          ${formatRp(p.sell_price)}
+          ${p.isAdminCostPrice ? '<span class="admin-cost-pill">Modal</span>' : ''}
         </div>
-      `;
-    })
-    .join('');
+      </div>
+    `;
+  };
+
+  const hasGroups = list.some((p) => String(p.dropdownConfig?.groupName || '').trim() !== '');
+  if (!hasGroups) {
+    grid.innerHTML = list.map(renderProductCardHtml).join('');
+  } else {
+    const grouped = new Map();
+    const ungrouped = [];
+    for (const p of list) {
+      const grp = String(p.dropdownConfig?.groupName || '').trim();
+      if (!grp) {
+        ungrouped.push(p);
+      } else {
+        if (!grouped.has(grp)) grouped.set(grp, []);
+        grouped.get(grp).push(p);
+      }
+    }
+    if (ungrouped.length > 0) {
+      grouped.set('Lainnya', ungrouped);
+    }
+    let html = '';
+    for (const [groupLabel, items] of grouped.entries()) {
+      html += `<div class="prod-group-heading"><span>${escapeHtml(groupLabel)}</span></div>`;
+      html += items.map(renderProductCardHtml).join('');
+    }
+    grid.innerHTML = html;
+  }
 
   $$('#order-products-grid .product-card').forEach((card) => {
     card.addEventListener('click', () => {
@@ -1105,23 +1296,88 @@ function syncOrderDropdowns() {
     : Array.isArray(g?.dropdown2Options) ? g.dropdown2Options : [];
   const lbl2 = (Array.isArray(pdd.options2) && pdd.options2.length ? pdd.label2 : '') || g?.dropdown2Label || 'Pilih Opsi';
 
+  state.orderDropdownOptions = { 1: opt1, 2: opt2 };
+  state.orderDropdownLabels = { 1: lbl1, 2: lbl2 };
+
   const f1 = $('#order-dropdown1-field');
   const s1 = $('#order-dropdown1-select');
   const l1 = $('#order-dropdown1-label');
+  const t1 = $('#order-dropdown1-text');
   if (f1 && s1) {
     f1.hidden = opt1.length === 0;
     if (l1) l1.textContent = lbl1;
     s1.innerHTML = opt1.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+    if (t1) t1.textContent = s1.value || opt1[0] || '-';
   }
 
   const f2 = $('#order-dropdown2-field');
   const s2 = $('#order-dropdown2-select');
   const l2 = $('#order-dropdown2-label');
+  const t2 = $('#order-dropdown2-text');
   if (f2 && s2) {
     f2.hidden = opt2.length === 0;
     if (l2) l2.textContent = lbl2;
     s2.innerHTML = opt2.map((o) => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('');
+    if (t2) t2.textContent = s2.value || opt2[0] || '-';
   }
+}
+
+let activeDdPickerSlot = null;
+
+function renderDdPickerList(query = '') {
+  const listEl = $('#dd-picker-list');
+  const countEl = $('#dd-picker-count');
+  if (!listEl || !activeDdPickerSlot) return;
+  const slot = activeDdPickerSlot;
+  const opts = state.orderDropdownOptions?.[slot] || [];
+  const currentVal = $(`#order-dropdown${slot}-select`)?.value || '';
+  const q = String(query || '').trim().toLowerCase();
+  const matched = q ? opts.filter((o) => o.toLowerCase().includes(q)) : opts;
+
+  if (countEl) {
+    countEl.textContent = q
+      ? `Menampilkan ${matched.length} dari ${opts.length} pilihan`
+      : `${opts.length} pilihan tersedia`;
+  }
+
+  if (matched.length === 0) {
+    listEl.innerHTML = `<div class="dd-picker-empty">Tidak ada pilihan yang cocok dengan "${escapeHtml(query)}".</div>`;
+    return;
+  }
+
+  listEl.innerHTML = matched
+    .map(
+      (opt) =>
+        `<button type="button" class="dd-picker-item ${opt === currentVal ? 'active' : ''}" data-dd-val="${escapeHtml(opt)}"><span>${escapeHtml(opt)}</span>${opt === currentVal ? '<span>✓</span>' : ''}</button>`
+    )
+    .join('');
+}
+
+function openDdPicker(slot) {
+  const modal = $('#dd-picker-modal');
+  const opts = state.orderDropdownOptions?.[slot] || [];
+  if (!modal || opts.length === 0) return;
+  activeDdPickerSlot = slot;
+  const titleEl = $('#dd-picker-title');
+  if (titleEl) titleEl.textContent = state.orderDropdownLabels?.[slot] || 'Pilih Variasi';
+  const searchEl = $('#dd-picker-search');
+  if (searchEl) searchEl.value = '';
+  renderDdPickerList('');
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  requestAnimationFrame(() => {
+    const activeItem = modal.querySelector('.dd-picker-item.active');
+    if (activeItem) activeItem.scrollIntoView({ block: 'nearest' });
+    if (window.innerWidth > 640 && searchEl) searchEl.focus();
+  });
+}
+
+function closeDdPicker() {
+  const modal = $('#dd-picker-modal');
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  document.body.style.overflow = '';
+  activeDdPickerSlot = null;
 }
 
 function updateCheckoutSummary() {
@@ -1747,6 +2003,18 @@ function renderInvoicePage(tx, paymentAccount = null) {
         const r = await apiFetch(`/api/orders/${encodeURIComponent(tx.ref_id)}/check-qris`, {
           method: 'POST',
         });
+        if (r.data?.expired) {
+          clearInterval(state.qrisPollTimer);
+          state.qrisPollTimer = null;
+          const hint = $('#qris-auto-hint');
+          if (hint) hint.textContent = 'Pesanan kedaluwarsa (30 menit) & dibatalkan otomatis.';
+          if (r.data.transaction) {
+            state.activeInvoice = { transaction: r.data.transaction, paymentAccount: acc };
+            renderInvoicePage(r.data.transaction, acc);
+            if (state.buyerToken) loadBuyerProfile();
+          }
+          return;
+        }
         if (r.data?.paid && r.data.transaction) {
           clearInterval(state.qrisPollTimer);
           state.qrisPollTimer = null;
@@ -1965,9 +2233,26 @@ async function handleAdminLogin(e) {
   }
 }
 
+async function loadAdminDropdownTemplates() {
+  const res = await apiFetch('/api/admin/dropdown-templates');
+  if (!res.data?.ok) return;
+  state.dropdownTemplates = res.data.templates || [];
+  const optsHtml =
+    '<option value="">-- Pilih Template --</option>' +
+    state.dropdownTemplates
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${Array.isArray(t.options) ? t.options.length : 0} opsi)</option>`
+      )
+      .join('');
+  if ($('#new-prod-dd-template')) $('#new-prod-dd-template').innerHTML = optsHtml;
+  if ($('#pdd-template-select')) $('#pdd-template-select').innerHTML = optsHtml;
+}
+
 async function loadAdminData() {
   await Promise.all([
     loadAdminCachedPricelist(),
+    loadAdminDropdownTemplates(),
     loadAdminTransactions(),
     loadAdminWebhooks(),
     loadAdminBuyers(),
@@ -2402,30 +2687,32 @@ function renderProductRowsAndBind(tbody, list) {
           <td>
             ${
               isManual
-                ? `<input type="text" class="ep-sku" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.sku_code)}" style="width:110px;font-size:0.78rem;" />`
+                ? `<input type="text" class="ep-sku" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.sku_code)}" style="width:95px;font-size:0.78rem;" />`
                 : `<code>${escapeHtml(p.sku_code)}</code>`
             }
           </td>
           <td>
-            <input type="text" class="ep-name" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.name)}" style="min-width:165px;font-size:0.82rem;" />
+            <input type="text" class="ep-name" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.name)}" style="min-width:145px;font-size:0.82rem;" />
             <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
-              <input type="text" class="ep-img" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.image_url || '')}" placeholder="URL Foto" style="width:110px;font-size:0.7rem;" />
-              <input type="file" class="ep-img-file" data-id="${escapeHtml(p.id)}" accept="image/jpeg,image/png,image/webp" style="width:90px;font-size:0.68rem;" />
+              <input type="text" class="ep-img" data-id="${escapeHtml(p.id)}" value="${escapeHtml(p.image_url || '')}" placeholder="URL Foto" style="width:95px;font-size:0.7rem;" />
+              <input type="file" class="ep-img-file" data-id="${escapeHtml(p.id)}" accept="image/jpeg,image/png,image/webp" style="width:86px;font-size:0.68rem;" />
             </div>
           </td>
           <td>
             <span style="font-weight:600;">${escapeHtml(p.game_id)}</span>
-            <br><span class="status-tag ${isManual ? 'pending' : 'sukses'}" style="font-size:0.66rem;">${isManual ? 'Manual' : 'Digiflazz'}</span>
+            <br><span class="status-tag ${isManual ? 'pending' : p.provider_type === 'OCHISTORE' ? 'info' : 'sukses'}" style="font-size:0.66rem;">${isManual ? 'Manual' : p.provider_type === 'OCHISTORE' ? 'OchiStore' : 'Digiflazz'}</span>
+            ${p.dropdownConfig?.groupName ? `<span class="status-tag info" style="font-size:0.64rem;margin-left:4px;">${escapeHtml(p.dropdownConfig.groupName)}</span>` : ''}
+            ${isManual ? `<div style="margin-top:5px;"><button type="button" class="btn btn-secondary btn-xs btn-prod-dd" data-id="${escapeHtml(p.id)}" title="Atur Sub-Kategori / Grup & Dropdown">📋 Grup &amp; Dropdown${(p.dropdownConfig?.options1?.length || p.dropdownConfig?.options2?.length) ? ` (${(p.dropdownConfig?.options1?.length || 0) + (p.dropdownConfig?.options2?.length || 0)})` : ''}</button></div>` : ''}
           </td>
           <td>
             ${
               isManual
-                ? `<input type="number" class="ep-base" data-id="${escapeHtml(p.id)}" value="${base}" style="width:88px;font-size:0.8rem;" />`
+                ? `<input type="number" class="ep-base" data-id="${escapeHtml(p.id)}" value="${base}" style="width:78px;font-size:0.8rem;" />`
                 : formatRp(base)
             }
           </td>
           <td>
-            <input type="number" class="ep-sell" data-id="${escapeHtml(p.id)}" value="${sell}" style="width:95px;font-size:0.82rem;font-weight:700;" />
+            <input type="number" class="ep-sell" data-id="${escapeHtml(p.id)}" value="${sell}" style="width:85px;font-size:0.82rem;font-weight:700;" />
           </td>
           <td>
             <div class="prod-margin-cell">
@@ -2504,6 +2791,7 @@ function renderProductRowsAndBind(tbody, list) {
       if ($('#pdd-prod-name')) $('#pdd-prod-name').textContent = prod.name;
       if ($('#pdd-akun')) $('#pdd-akun').value = dd.akun || '';
       if ($('#pdd-diamond')) $('#pdd-diamond').value = dd.diamond > 0 ? String(dd.diamond) : '';
+      if ($('#pdd-group-name')) $('#pdd-group-name').value = dd.groupName || '';
       if ($('#pdd-label1')) $('#pdd-label1').value = dd.label1 || '';
       if ($('#pdd-options1')) $('#pdd-options1').value = Array.isArray(dd.options1) ? dd.options1.join('\n') : '';
       if ($('#pdd-label2')) $('#pdd-label2').value = dd.label2 || '';
@@ -2788,6 +3076,7 @@ function updateBuyerUI() {
   if (authMenuWrap) authMenuWrap.hidden = isLoggedIn;
   if (ddBtnAdmin) ddBtnAdmin.hidden = !state.adminUnlocked;
   if ($('#admin-sort-bar')) $('#admin-sort-bar').hidden = !state.adminUnlocked;
+  if ($('#btn-edit-popular-games')) $('#btn-edit-popular-games').hidden = !state.adminUnlocked;
   if (!state.adminUnlocked && state.reorderMode) {
     state.reorderMode = false;
   }
@@ -4486,6 +4775,142 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#order-dropdown1-select')?.addEventListener('change', updateCheckoutSummary);
   $('#order-dropdown2-select')?.addEventListener('change', updateCheckoutSummary);
 
+  document.addEventListener('click', (e) => {
+    const openBtn = e.target.closest?.('[data-dd-open]');
+    if (openBtn) {
+      openDdPicker(Number(openBtn.dataset.ddOpen));
+    }
+  });
+  $('#btn-close-dd-picker')?.addEventListener('click', closeDdPicker);
+  $('#dd-picker-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('#dd-picker-modal')) closeDdPicker();
+  });
+  $('#dd-picker-search')?.addEventListener('input', (e) => {
+    renderDdPickerList(e.target.value);
+  });
+  $('#dd-picker-list')?.addEventListener('click', (e) => {
+    const item = e.target.closest?.('.dd-picker-item');
+    if (!item || !activeDdPickerSlot) return;
+    const val = item.dataset.ddVal || '';
+    const slot = activeDdPickerSlot;
+    const sel = $(`#order-dropdown${slot}-select`);
+    const txt = $(`#order-dropdown${slot}-text`);
+    if (sel) sel.value = val;
+    if (txt) txt.textContent = val || '-';
+    closeDdPicker();
+    updateCheckoutSummary();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#dd-picker-modal')?.hidden) {
+      closeDdPicker();
+    }
+    if (e.key === 'Escape' && !$('#admin-popular-modal')?.hidden) {
+      $('#admin-popular-modal').hidden = true;
+    }
+  });
+
+  const renderPopularAdminModalList = () => {
+    const active = (state.games || []).filter((g) => !g.disabled);
+    const draft = Array.isArray(state.draftPopularIds) ? state.draftPopularIds : [];
+    const listEl = $('#adm-pop-list');
+    const selEl = $('#adm-pop-add-select');
+    if (selEl) {
+      const remaining = active.filter((g) => !draft.includes(g.id));
+      selEl.innerHTML = remaining.length
+        ? remaining.map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.shortName || g.name)}</option>`).join('')
+        : '<option value="">Semua game sudah ditambahkan</option>';
+    }
+    if (!listEl) return;
+    if (draft.length === 0) {
+      listEl.innerHTML = '<div class="empty-state" style="padding:14px;">Belum ada game dipilih. Tambah dari dropdown di atas.</div>';
+      return;
+    }
+    listEl.innerHTML = draft
+      .map((id, idx) => {
+        const g = active.find((x) => x.id === id) || (state.games || []).find((x) => x.id === id);
+        const label = g ? g.shortName || g.name : id;
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(15,23,42,0.55);">
+            <span style="font-size:0.86rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${idx + 1}. ${escapeHtml(label)}</span>
+            <div style="display:flex;gap:4px;flex-shrink:0;">
+              <button type="button" class="btn btn-secondary btn-xs adm-pop-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}>↑</button>
+              <button type="button" class="btn btn-secondary btn-xs adm-pop-down" data-idx="${idx}" ${idx === draft.length - 1 ? 'disabled' : ''}>↓</button>
+              <button type="button" class="btn btn-ghost btn-xs adm-pop-del" data-idx="${idx}" style="color:#f87171;">✕</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  };
+
+  $('#btn-edit-popular-games')?.addEventListener('click', () => {
+    const active = (state.games || []).filter((g) => !g.disabled);
+    state.draftPopularIds = getEffectivePopularGames(active).map((g) => g.id);
+    renderPopularAdminModalList();
+    if ($('#admin-popular-modal')) $('#admin-popular-modal').hidden = false;
+  });
+  const closePopModal = () => {
+    if ($('#admin-popular-modal')) $('#admin-popular-modal').hidden = true;
+  };
+  $('#btn-close-popular-modal')?.addEventListener('click', closePopModal);
+  $('#btn-cancel-popular-modal')?.addEventListener('click', closePopModal);
+  $('#admin-popular-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('#admin-popular-modal')) closePopModal();
+  });
+  $('#btn-adm-pop-add')?.addEventListener('click', () => {
+    const val = ($('#adm-pop-add-select')?.value || '').trim();
+    if (!val) return;
+    const draft = Array.isArray(state.draftPopularIds) ? state.draftPopularIds : [];
+    if (draft.length >= 12) {
+      showToast('Maksimal 12 game populer.', 'err');
+      return;
+    }
+    if (!draft.includes(val)) {
+      draft.push(val);
+      state.draftPopularIds = draft;
+      renderPopularAdminModalList();
+    }
+  });
+  $('#adm-pop-list')?.addEventListener('click', (e) => {
+    const up = e.target.closest?.('.adm-pop-up');
+    const down = e.target.closest?.('.adm-pop-down');
+    const del = e.target.closest?.('.adm-pop-del');
+    const draft = Array.isArray(state.draftPopularIds) ? [...state.draftPopularIds] : [];
+    if (up) {
+      const i = Number(up.dataset.idx);
+      if (i > 0) [draft[i - 1], draft[i]] = [draft[i], draft[i - 1]];
+    } else if (down) {
+      const i = Number(down.dataset.idx);
+      if (i < draft.length - 1) [draft[i + 1], draft[i]] = [draft[i], draft[i + 1]];
+    } else if (del) {
+      const i = Number(del.dataset.idx);
+      draft.splice(i, 1);
+    } else {
+      return;
+    }
+    state.draftPopularIds = draft;
+    renderPopularAdminModalList();
+  });
+  $('#btn-save-popular-games')?.addEventListener('click', async () => {
+    const popularGameIds = Array.isArray(state.draftPopularIds) ? state.draftPopularIds : [];
+    const btn = $('#btn-save-popular-games');
+    if (btn) btn.disabled = true;
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ popularGameIds }),
+    });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      if (!state.config) state.config = {};
+      state.config.popularGameIds = popularGameIds;
+      closePopModal();
+      renderPopularGamesStrip();
+      showToast('Daftar Game Populer berhasil disimpan!');
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan Game Populer', 'err');
+    }
+  });
+
   const ptGameFilter = $('#pt-game-filter');
   if (ptGameFilter) ptGameFilter.addEventListener('change', renderPublicPriceTable);
   const ptSearchInput = $('#pt-search-input');
@@ -5158,6 +5583,7 @@ document.addEventListener('DOMContentLoaded', () => {
           sell_price: Number($('#new-prod-sell').value || 0),
           image_url: $('#new-prod-img').value.trim(),
           dropdownConfig: {
+            groupName: $('#new-prod-group-name')?.value.trim() || '',
             label1: $('#new-prod-dd1-label')?.value.trim() || '',
             options1: $('#new-prod-dd1-options')?.value || '',
             label2: $('#new-prod-dd2-label')?.value.trim() || '',
@@ -5176,6 +5602,96 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  let lastAppliedTemplateDiamond = null;
+  const applyTemplateToFields = (tplId, labelEl, optionsEl, diamondEl = null) => {
+    const tpl = (state.dropdownTemplates || []).find((t) => t.id === tplId);
+    if (!tpl) {
+      showToast('Pilih template terlebih dahulu.', 'err');
+      return;
+    }
+    if (labelEl) labelEl.value = tpl.label || `Pilih (${tpl.name})`;
+    if (optionsEl) optionsEl.value = Array.isArray(tpl.options) ? tpl.options.join('\n') : '';
+    if (diamondEl && Number(tpl.diamond || 0) > 0) {
+      const curDm = Number(diamondEl.value || 0);
+      if (!curDm || (lastAppliedTemplateDiamond && curDm === lastAppliedTemplateDiamond)) {
+        diamondEl.value = String(tpl.diamond);
+      }
+      lastAppliedTemplateDiamond = Number(tpl.diamond);
+    }
+    showToast(`Template "${tpl.name}" diterapkan.`);
+  };
+
+  $('#btn-apply-new-prod-tpl-1')?.addEventListener('click', () => {
+    applyTemplateToFields(
+      $('#new-prod-dd-template')?.value,
+      $('#new-prod-dd1-label'),
+      $('#new-prod-dd1-options')
+    );
+  });
+  $('#btn-apply-new-prod-tpl-2')?.addEventListener('click', () => {
+    applyTemplateToFields(
+      $('#new-prod-dd-template')?.value,
+      $('#new-prod-dd2-label'),
+      $('#new-prod-dd2-options')
+    );
+  });
+  $('#btn-apply-pdd-tpl-1')?.addEventListener('click', () => {
+    applyTemplateToFields(
+      $('#pdd-template-select')?.value,
+      $('#pdd-label1'),
+      $('#pdd-options1'),
+      $('#pdd-diamond')
+    );
+  });
+  $('#btn-apply-pdd-tpl-2')?.addEventListener('click', () => {
+    applyTemplateToFields(
+      $('#pdd-template-select')?.value,
+      $('#pdd-label2'),
+      $('#pdd-options2')
+    );
+  });
+  $('#btn-save-pdd-tpl')?.addEventListener('click', async () => {
+    const name = ($('#pdd-new-tpl-name')?.value || '').trim();
+    const label = ($('#pdd-label1')?.value || '').trim();
+    const options = $('#pdd-options1')?.value || '';
+    const diamond = Math.max(0, Math.round(Number($('#pdd-diamond')?.value || 0)));
+    if (!name || !options.trim()) {
+      showToast('Isi nama template dan opsi Dropdown 1 terlebih dahulu.', 'err');
+      return;
+    }
+    const r = await apiFetch('/api/admin/dropdown-templates', {
+      method: 'POST',
+      body: JSON.stringify({ name, label, diamond, options }),
+    });
+    if (r.data?.ok) {
+      if ($('#pdd-new-tpl-name')) $('#pdd-new-tpl-name').value = '';
+      await loadAdminDropdownTemplates();
+      if ($('#pdd-template-select') && r.data.template?.id) {
+        $('#pdd-template-select').value = r.data.template.id;
+      }
+      showToast(`Template "${r.data.template?.name || name}" disimpan!`);
+    } else {
+      showToast(r.data?.error || 'Gagal menyimpan template', 'err');
+    }
+  });
+  $('#btn-delete-pdd-tpl')?.addEventListener('click', async () => {
+    const tplId = ($('#pdd-template-select')?.value || '').trim();
+    if (!tplId) {
+      showToast('Pilih template yang ingin dihapus.', 'err');
+      return;
+    }
+    if (!confirm(`Hapus template "${tplId}"?`)) return;
+    const r = await apiFetch(`/api/admin/dropdown-templates/${encodeURIComponent(tplId)}`, {
+      method: 'DELETE',
+    });
+    if (r.data?.ok) {
+      await loadAdminDropdownTemplates();
+      showToast('Template berhasil dihapus.');
+    } else {
+      showToast(r.data?.error || 'Gagal menghapus template', 'err');
+    }
+  });
+
   const pddModal = $('#admin-prod-dd-modal');
   const closePddModal = () => {
     if (pddModal) pddModal.hidden = true;
@@ -5193,6 +5709,7 @@ document.addEventListener('DOMContentLoaded', () => {
       method: 'PATCH',
       body: JSON.stringify({
         dropdownConfig: {
+          groupName: $('#pdd-group-name')?.value.trim() || '',
           akun: $('#pdd-akun')?.value.trim() || '',
           diamond: Math.max(0, Math.round(Number($('#pdd-diamond')?.value || 0))),
           label1: $('#pdd-label1')?.value.trim() || '',
@@ -5337,6 +5854,91 @@ document.addEventListener('DOMContentLoaded', () => {
     else showToast(r.data?.error || 'Gagal kirim ke Spreadsheet', 'err');
   });
 
+  $('#set-promo-popup-target-type')?.addEventListener('change', syncPromoPopupTargetInputs);
+  $('#set-promo-popup-img-file')?.addEventListener('change', async () => {
+    const f = $('#set-promo-popup-img-file')?.files?.[0];
+    if (!f) return;
+    const dataUrl = await readAndCompressImage(f, 900);
+    if ($('#set-promo-popup-img')) $('#set-promo-popup-img').value = dataUrl;
+    const prevImg = $('#set-promo-popup-preview');
+    if (prevImg) {
+      prevImg.src = dataUrl;
+      prevImg.hidden = false;
+    }
+  });
+  $('#set-promo-popup-img')?.addEventListener('input', () => {
+    const val = ($('#set-promo-popup-img')?.value || '').trim();
+    const prevImg = $('#set-promo-popup-preview');
+    if (prevImg) {
+      prevImg.src = val;
+      prevImg.hidden = !val;
+    }
+  });
+
+  const readPromoPopupForm = () => ({
+    enabled: Boolean($('#set-promo-popup-enabled')?.checked),
+    badge: ($('#set-promo-popup-badge')?.value || '').trim() || 'PROMO SPESIAL',
+    title: ($('#set-promo-popup-title')?.value || '').trim(),
+    subtitle: ($('#set-promo-popup-subtitle')?.value || '').trim(),
+    imageUrl: ($('#set-promo-popup-img')?.value || '').trim(),
+    ctaText: ($('#set-promo-popup-cta')?.value || '').trim() || 'Lihat Promo Sekarang',
+    targetType: $('#set-promo-popup-target-type')?.value || 'game',
+    targetGameId: $('#set-promo-popup-game')?.value || '',
+    targetUrl: ($('#set-promo-popup-url')?.value || '').trim(),
+  });
+
+  $('#btn-save-promo-popup')?.addEventListener('click', async () => {
+    const btn = $('#btn-save-promo-popup');
+    if (btn) btn.disabled = true;
+    const promoPopup = readPromoPopupForm();
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({ promoPopup }),
+    });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      showToast('Pengaturan Popup Promosi berhasil disimpan!');
+      await loadConfigAndStore();
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan Popup Promosi', 'err');
+    }
+  });
+
+  $('#btn-preview-promo-popup')?.addEventListener('click', () => {
+    openPromoPopupModal(readPromoPopupForm(), { isPreview: true });
+  });
+
+  const syncPromoDismissPref = () => {
+    if (activePromoPopupIsPreview || !activePromoPopupData) return;
+    const checked = Boolean($('#chk-promo-popup-dont-show')?.checked);
+    const ver = String(activePromoPopupData.version || '1');
+    if (checked) {
+      localStorage.setItem('tomsky_promo_popup_dismissed', ver);
+    } else if (localStorage.getItem('tomsky_promo_popup_dismissed') === ver) {
+      localStorage.removeItem('tomsky_promo_popup_dismissed');
+    }
+  };
+
+  const closePromoWithPref = () => {
+    syncPromoDismissPref();
+    closePromoPopupModal();
+  };
+
+  $('#btn-close-promo-popup')?.addEventListener('click', closePromoWithPref);
+  $('#promo-popup-modal')?.addEventListener('click', (e) => {
+    if (e.target === $('#promo-popup-modal')) closePromoWithPref();
+  });
+  $('#promo-popup-img-wrap')?.addEventListener('click', () => {
+    syncPromoDismissPref();
+    if (activePromoPopupData) navigatePromoPopupTarget(activePromoPopupData);
+  });
+  $('#chk-promo-popup-dont-show')?.addEventListener('change', syncPromoDismissPref);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#promo-popup-modal')?.hidden) {
+      closePromoWithPref();
+    }
+  });
+
   $('#btn-copy-apps-script')?.addEventListener('click', async () => {
     const scriptCode = `function doPost(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -5423,6 +6025,74 @@ document.addEventListener('DOMContentLoaded', () => {
       if ($('#cfg-username').value.trim()) refreshSaldo(true);
     } else {
       showToast(res.data?.error || 'Gagal menyimpan pengaturan', 'err');
+    }
+  });
+
+  const setOchiStatus = (msg, isErr = false) => {
+    const box = $('#ochi-status-box');
+    if (!box) return;
+    box.hidden = false;
+    box.className = `alert-banner ${isErr ? 'warn' : 'info'}`;
+    box.textContent = msg;
+  };
+
+  $('#btn-save-ochi-cfg')?.addEventListener('click', async () => {
+    const btn = $('#btn-save-ochi-cfg');
+    if (btn) btn.disabled = true;
+    const res = await apiFetch('/api/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        ochistoreApiKey: $('#cfg-ochi-apikey')?.value.trim() || '',
+        ochistoreProxyUrl: $('#cfg-ochi-proxy-url')?.value.trim() || '',
+        ochistoreProxyKey: $('#cfg-ochi-proxy-key')?.value.trim() || '',
+      }),
+    });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      if ($('#cfg-ochi-apikey')) $('#cfg-ochi-apikey').value = '';
+      if ($('#cfg-ochi-proxy-key')) $('#cfg-ochi-proxy-key').value = '';
+      showToast('Pengaturan OchiStore berhasil disimpan!');
+      setOchiStatus('Pengaturan OchiStore tersimpan. Anda bisa cek saldo atau Sync Produk Roblox Username sekarang.');
+      await loadConfigAndStore();
+    } else {
+      showToast(res.data?.error || 'Gagal menyimpan OchiStore', 'err');
+      setOchiStatus(res.data?.error || 'Gagal menyimpan pengaturan.', true);
+    }
+  });
+
+  $('#btn-ochi-balance')?.addEventListener('click', async () => {
+    const btn = $('#btn-ochi-balance');
+    if (btn) btn.disabled = true;
+    setOchiStatus('Mengecek saldo OchiStore...');
+    const res = await apiFetch('/api/admin/ochistore/balance', { method: 'POST', body: '{}' });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      const msg = `Koneksi OchiStore Aktif! Saldo Anda: ${formatRp(res.data.balance || 0)}`;
+      showToast(msg);
+      setOchiStatus(msg);
+    } else {
+      const err = res.data?.error || 'Gagal cek saldo OchiStore.';
+      showToast(err, 'err');
+      setOchiStatus(err, true);
+    }
+  });
+
+  $('#btn-ochi-sync-roblox')?.addEventListener('click', async () => {
+    const btn = $('#btn-ochi-sync-roblox');
+    if (btn) btn.disabled = true;
+    setOchiStatus('Mengambil daftar produk & varian Roblox Username dari OchiStore...');
+    const res = await apiFetch('/api/admin/ochistore/sync-roblox', { method: 'POST', body: '{}' });
+    if (btn) btn.disabled = false;
+    if (res.data?.ok) {
+      const msg = `Berhasil sinkron ${res.data.syncedCount} paket Roblox Username (${res.data.productName} / ${res.data.productCode})!`;
+      showToast(msg);
+      setOchiStatus(msg);
+      await loadAdminCachedPricelist();
+      await loadConfigAndStore();
+    } else {
+      const err = res.data?.error || 'Gagal sinkron produk Roblox Username.';
+      showToast(err, 'err');
+      setOchiStatus(err, true);
     }
   });
 

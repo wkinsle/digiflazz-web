@@ -4249,3 +4249,332 @@ body.light-theme .ambient-particles {
   border-color: rgba(45, 212, 191, 0.45);
   transform: translateY(-1px);
 }
+
+/* --- Searchable Product Dropdown & Mobile Bottom-Sheet Picker --- */
+.dd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.dd-label-row label {
+  margin: 0;
+}
+
+.btn-dd-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(45, 212, 191, 0.4);
+  background: rgba(20, 184, 166, 0.14);
+  color: #5eead4;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.btn-dd-search:hover {
+  background: rgba(20, 184, 166, 0.25);
+}
+
+.dd-trigger-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  min-height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.72);
+  color: var(--text);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dd-trigger-btn:hover {
+  border-color: rgba(45, 212, 191, 0.55);
+}
+
+.dd-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.dd-trigger-caret {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.dd-picker-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(2, 6, 23, 0.78);
+}
+
+.dd-picker-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dd-picker-header {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.dd-picker-search-wrap {
+  padding: 12px 16px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+#dd-picker-search {
+  width: 100%;
+  font-size: 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text);
+}
+
+.dd-picker-count {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 6px;
+}
+
+.dd-picker-list {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  contain: content;
+  padding: 6px 10px 14px;
+}
+
+.dd-picker-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 12px;
+  min-height: 44px;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dd-picker-item:hover,
+.dd-picker-item.active {
+  background: rgba(20, 184, 166, 0.16);
+  color: #5eead4;
+}
+
+.dd-picker-empty {
+  padding: 24px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.86rem;
+}
+
+@media (max-width: 640px) {
+  .dd-picker-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .dd-picker-card {
+    max-width: 100%;
+    max-height: 80dvh;
+    border-radius: 18px 18px 0 0;
+    margin: 0;
+  }
+}
+
+.prod-group-heading {
+  grid-column: 1 / -1;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 12px 0 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.prod-group-heading:first-child {
+  margin-top: 0;
+}
+
+/* --- Welcome Promo Popup Modal (Responsive Desktop & Mobile) --- */
+.promo-popup-backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(2, 6, 23, 0.78);
+  padding: 12px;
+}
+
+.promo-popup-card {
+  max-width: 440px;
+  width: 100%;
+  border-radius: 18px;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid rgba(45, 212, 191, 0.35);
+  background: var(--surface);
+  position: relative;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+.promo-popup-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(2, 6, 23, 0.72);
+  color: #f8fafc;
+  font-size: 1.25rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.promo-popup-close:hover {
+  background: rgba(15, 23, 42, 0.92);
+}
+
+.promo-popup-img-wrap {
+  position: relative;
+  background: #07101f;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.promo-popup-img-wrap[hidden] {
+  display: none;
+}
+
+#promo-popup-img {
+  width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  background: #07101f;
+  display: block;
+}
+
+.promo-popup-badge {
+  position: absolute;
+  left: 12px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: linear-gradient(135deg, #14b8a6, #0ea5e9);
+  color: #04101c;
+  box-shadow: 0 4px 12px rgba(20, 184, 166, 0.35);
+}
+
+.promo-popup-body {
+  padding: 12px 16px 14px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+#promo-popup-title {
+  margin: 0 0 4px;
+  font-size: 1.02rem;
+  line-height: 1.35;
+  color: var(--text);
+  text-align: center;
+}
+
+#promo-popup-subtitle {
+  margin: 0 0 10px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+  white-space: pre-line;
+  text-align: center;
+}
+
+.promo-popup-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
+.promo-popup-dont-show-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  user-select: none;
+  min-height: 36px;
+}
+
+.promo-popup-dont-show-check input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #14b8a6;
+  cursor: pointer;
+}
+
+@media (max-width: 640px) {
+  .promo-popup-card {
+    width: calc(100vw - 24px);
+    max-width: none;
+    max-height: 88dvh;
+    border-radius: 16px;
+  }
+
+  #promo-popup-img {
+    max-height: 62dvh;
+  }
+
+  .promo-popup-body {
+    padding: 10px 14px 12px;
+  }
+
+  .promo-popup-dont-show-check {
+    min-height: 44px;
+  }
+}

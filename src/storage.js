@@ -1,5 +1,6 @@
 const path = require('path');
 const { PrismaClient } = require('@prisma/client');
+const { DEFAULT_DROPDOWN_TEMPLATES } = require('./dropdownTemplates');
 
 // Muat file .env di root project (untuk localhost)
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
@@ -107,6 +108,50 @@ function mergeConfigWithEnv(saved = {}) {
       typeof saved.membershipConfig._qrisPaymentMeta === 'object'
         ? saved.membershipConfig._qrisPaymentMeta
         : {},
+    dropdownTemplates:
+      Array.isArray(saved.membershipConfig?._dropdownTemplates) &&
+      saved.membershipConfig._dropdownTemplates.length > 0
+        ? saved.membershipConfig._dropdownTemplates
+        : DEFAULT_DROPDOWN_TEMPLATES,
+    ochistoreApiKey:
+      process.env.OCHISTORE_API_KEY ||
+      (typeof saved.membershipConfig?._ochistoreApiKey === 'string'
+        ? saved.membershipConfig._ochistoreApiKey
+        : ''),
+    ochistoreProxyUrl:
+      process.env.OCHISTORE_PROXY_URL ||
+      (typeof saved.membershipConfig?._ochistoreProxyUrl === 'string'
+        ? saved.membershipConfig._ochistoreProxyUrl
+        : ''),
+    ochistoreProxyKey:
+      process.env.OCHISTORE_PROXY_KEY ||
+      (typeof saved.membershipConfig?._ochistoreProxyKey === 'string'
+        ? saved.membershipConfig._ochistoreProxyKey
+        : ''),
+    ochistoreMeta:
+      saved.membershipConfig?._ochistoreMeta &&
+      typeof saved.membershipConfig._ochistoreMeta === 'object'
+        ? saved.membershipConfig._ochistoreMeta
+        : {},
+    promoPopup:
+      saved.membershipConfig?._promoPopup &&
+      typeof saved.membershipConfig._promoPopup === 'object'
+        ? saved.membershipConfig._promoPopup
+        : {
+            enabled: false,
+            badge: 'PROMO SPESIAL',
+            title: '',
+            subtitle: '',
+            imageUrl: '',
+            ctaText: 'Lihat Promo',
+            targetType: 'game',
+            targetGameId: '',
+            targetUrl: '',
+            version: '',
+          },
+    popularGameIds: Array.isArray(saved.membershipConfig?._popularGameIds)
+      ? saved.membershipConfig._popularGameIds
+      : [],
     membershipConfig: {
       tom: {
         ...defaults.membershipConfig.tom,
@@ -166,6 +211,21 @@ async function saveConfig(partial) {
       merged.qrisPaymentMeta && typeof merged.qrisPaymentMeta === 'object'
         ? merged.qrisPaymentMeta
         : {},
+    ...(Array.isArray(merged.dropdownTemplates)
+      ? { _dropdownTemplates: merged.dropdownTemplates }
+      : {}),
+    _ochistoreApiKey: String(merged.ochistoreApiKey || '').trim(),
+    _ochistoreProxyUrl: String(merged.ochistoreProxyUrl || '').trim(),
+    _ochistoreProxyKey: String(merged.ochistoreProxyKey || '').trim(),
+    _ochistoreMeta:
+      merged.ochistoreMeta && typeof merged.ochistoreMeta === 'object'
+        ? merged.ochistoreMeta
+        : {},
+    _promoPopup:
+      merged.promoPopup && typeof merged.promoPopup === 'object'
+        ? merged.promoPopup
+        : { enabled: false },
+    _popularGameIds: Array.isArray(merged.popularGameIds) ? merged.popularGameIds : [],
   };
 
   const saved = await prisma.appConfig.upsert({
@@ -288,6 +348,7 @@ async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh 
       where: {
         provider_ref_id: String(refId),
         payment_status: 'PAID',
+        paid_at: { not: null },
         user_id: { not: null },
         flow_status: { in: ['PAID', 'PROCESSING', 'FAILED'] },
       },
@@ -303,7 +364,7 @@ async function refundBuyerOrderIfEligible(refId, reason = 'Transaksi gagal oleh 
     const order = await tx.transaction.findUnique({
       where: { provider_ref_id: String(refId) },
     });
-    const refundAmt = Number(order?.total_transfer || order?.amount || 0);
+    const refundAmt = Number(order?.amount || 0);
     if (!order || !order.user_id || refundAmt <= 0) {
       return { refunded: false };
     }
@@ -716,8 +777,8 @@ async function syncProductsToDb(mappedProducts = []) {
   const ops = [];
   for (const p of mappedProducts) {
     const existing = existingMap.get(p.sku_code);
-    if (existing && existing.provider_type === 'MANUAL') {
-      // Jangan timpa produk Manual dengan sinkronisasi Digiflazz
+    if (existing && (existing.provider_type === 'MANUAL' || existing.provider_type === 'OCHISTORE')) {
+      // Jangan timpa produk Manual atau OchiStore dengan sinkronisasi Digiflazz
       continue;
     }
 
@@ -790,6 +851,47 @@ async function recalculateNonCustomProductPrices(calcFn) {
     await prisma.$transaction(ops.slice(i, i + chunkSize));
   }
   return ops.length;
+}
+
+async function upsertOchiStoreProduct({
+  game_id,
+  sku_code,
+  name,
+  base_price,
+  sell_price,
+  is_active = true,
+}) {
+  const cleanSku = String(sku_code || '').trim();
+  const baseNum = Math.max(0, Math.round(Number(base_price || 0)));
+  const sellNum = Math.max(0, Math.round(Number(sell_price || 0)));
+  const existing = await prisma.product.findUnique({ where: { sku_code: cleanSku } });
+  if (!existing) {
+    return prisma.product.create({
+      data: {
+        game_id: String(game_id).trim(),
+        sku_code: cleanSku,
+        name: String(name || cleanSku).trim(),
+        base_price: baseNum,
+        sell_price: sellNum,
+        provider_type: 'OCHISTORE',
+        is_custom_price: false,
+        is_custom_name: false,
+        is_active: Boolean(is_active),
+      },
+    });
+  }
+  const updateData = {
+    game_id: String(game_id).trim(),
+    base_price: baseNum,
+    provider_type: 'OCHISTORE',
+    is_active: Boolean(is_active),
+  };
+  if (!existing.is_custom_name) updateData.name = String(name || cleanSku).trim();
+  if (!existing.is_custom_price) updateData.sell_price = sellNum;
+  return prisma.product.update({
+    where: { sku_code: cleanSku },
+    data: updateData,
+  });
 }
 
 async function createManualProduct({ game_id, sku_code, name, base_price, sell_price, image_url, is_active = true }) {
@@ -893,18 +995,21 @@ const PAYMENT_ACCOUNTS = [
   { code: 'GOPAY', label: 'GoPay', accountNo: '081284290477', accountName: 'Muhammad Pratomo', type: 'ewallet' },
 ];
 
-async function expireStaleBuyerOrders(userId) {
+async function expireStaleBuyerOrders(userId = null) {
   const now = new Date();
   return prisma.transaction.updateMany({
     where: {
-      user_id: userId,
+      ...(userId ? { user_id: userId } : {}),
       flow_status: 'PENDING_PAYMENT',
+      payment_status: 'PENDING',
       expires_at: { lt: now },
     },
     data: {
       flow_status: 'EXPIRED',
       payment_status: 'EXPIRED',
-      status: 'Expired',
+      order_status: 'FAILED',
+      status: 'Dibatalkan (Kedaluwarsa 30 Menit)',
+      message: 'Pesanan dibatalkan otomatis karena melewati batas waktu pembayaran 30 menit (tanpa refund).',
     },
   });
 }
@@ -933,7 +1038,13 @@ async function saveOrderProof({ refId, userId, proofMime, proofData, proofSha256
     if (order.expires_at && order.expires_at < new Date()) {
       await tx.transaction.update({
         where: { id: order.id },
-        data: { flow_status: 'EXPIRED', payment_status: 'EXPIRED', status: 'Expired' },
+        data: {
+          flow_status: 'EXPIRED',
+          payment_status: 'EXPIRED',
+          order_status: 'FAILED',
+          status: 'Dibatalkan (Kedaluwarsa 30 Menit)',
+          message: 'Pesanan dibatalkan otomatis karena melewati batas waktu pembayaran 30 menit (tanpa refund).',
+        },
       });
       return { error: 'EXPIRED' };
     }
@@ -987,6 +1098,19 @@ async function adminConfirmPaymentAtomic({ refId, bankMutationRef, adminUsername
     }
     if (!['PAYMENT_UPLOADED', 'PENDING_PAYMENT'].includes(order.flow_status)) {
       return { error: 'INVALID_STATUS', status: order.flow_status };
+    }
+    if (order.flow_status === 'PENDING_PAYMENT' && order.expires_at && order.expires_at < new Date()) {
+      await tx.transaction.update({
+        where: { id: order.id },
+        data: {
+          flow_status: 'EXPIRED',
+          payment_status: 'EXPIRED',
+          order_status: 'FAILED',
+          status: 'Dibatalkan (Kedaluwarsa 30 Menit)',
+          message: 'Pesanan dibatalkan otomatis karena melewati batas waktu pembayaran 30 menit (tanpa refund).',
+        },
+      });
+      return { error: 'EXPIRED' };
     }
 
     const res = await tx.transaction.updateMany({
@@ -1743,4 +1867,5 @@ module.exports = {
   maskEmailForDisplay,
   saveQrisPaymentMeta,
   getQrisPaymentMeta,
+  upsertOchiStoreProduct,
 };
