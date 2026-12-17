@@ -765,6 +765,9 @@ app.get('/api/buyer/me', async (req, res) => {
   if (!buyer) {
     return res.status(401).json({ ok: false, error: 'Sesi buyer tidak valid.' });
   }
+  if (String(req.query.lite || '') === '1') {
+    return res.json({ ok: true, buyer: sanitizeBuyer(buyer) });
+  }
   await expireStaleBuyerOrders(buyer.id).catch(() => {});
   const [cfg, deposits, initialTxs, membershipRequests, giftCards] = await Promise.all([
     getConfig(),
@@ -1607,67 +1610,67 @@ function isValidAdminRequest(req, cfg) {
   }
 }
 
-app.get('/api/config', async (req, res) => {
-  const cfg = await getConfig();
-  const isAdmin = isValidAdminRequest(req, cfg);
+function buildClientConfigPayload(cfg, isAdmin) {
   if (!isAdmin) {
-    return res.json({
-      ok: true,
-      runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
-      config: {
-        googleClientId: cfg.googleClientId || '',
-        profitMarginType: cfg.profitMarginType || 'percent',
-        profitMarginValue: Number(cfg.profitMarginValue ?? 15),
-        membershipConfig: cfg.membershipConfig || {},
-        flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
-        promoPopup: cfg.promoPopup || { enabled: false },
-        popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
-        gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
-        disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
-        turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
-        hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
-      },
-    });
-  }
-  res.json({
-    ok: true,
-    runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
-    config: {
-      username: cfg.username || '',
-      hasApiKey: Boolean(cfg.apiKey),
-      apiKeyMasked: cfg.apiKey
-        ? cfg.apiKey.slice(0, 4) + '••••••••' + cfg.apiKey.slice(-4)
-        : '',
-      hasDevApiKey: Boolean(cfg.devApiKey),
-      devApiKeyMasked: cfg.devApiKey
-        ? cfg.devApiKey.slice(0, 4) + '••••••••' + cfg.devApiKey.slice(-4)
-        : '',
-      hasWebhookSecret: Boolean(cfg.webhookSecret),
-      webhookSecretMasked: cfg.webhookSecret
-        ? cfg.webhookSecret.slice(0, 2) + '••••••' + cfg.webhookSecret.slice(-2)
-        : '',
-      testingMode: Boolean(cfg.testingMode),
+    return {
+      googleClientId: cfg.googleClientId || '',
       profitMarginType: cfg.profitMarginType || 'percent',
       profitMarginValue: Number(cfg.profitMarginValue ?? 15),
-      gameCheckSkus: cfg.gameCheckSkus || {},
-      disabledGames: cfg.disabledGames || [],
-      disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       membershipConfig: cfg.membershipConfig || {},
       flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
       promoPopup: cfg.promoPopup || { enabled: false },
       popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
       gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
-      sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
-      hasOchiStoreApiKey: Boolean(cfg.ochistoreApiKey),
-      ochiStoreApiKeyMasked: cfg.ochistoreApiKey
-        ? cfg.ochistoreApiKey.slice(0, 4) + '••••••••' + cfg.ochistoreApiKey.slice(-4)
-        : '',
-      ochiStoreProxyUrl: cfg.ochistoreProxyUrl || '',
-      hasOchiStoreProxyKey: Boolean(cfg.ochistoreProxyKey),
-      googleClientId: cfg.googleClientId || '',
+      disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
       turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
       hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
-    },
+    };
+  }
+  return {
+    username: cfg.username || '',
+    hasApiKey: Boolean(cfg.apiKey),
+    apiKeyMasked: cfg.apiKey
+      ? cfg.apiKey.slice(0, 4) + '••••••••' + cfg.apiKey.slice(-4)
+      : '',
+    hasDevApiKey: Boolean(cfg.devApiKey),
+    devApiKeyMasked: cfg.devApiKey
+      ? cfg.devApiKey.slice(0, 4) + '••••••••' + cfg.devApiKey.slice(-4)
+      : '',
+    hasWebhookSecret: Boolean(cfg.webhookSecret),
+    webhookSecretMasked: cfg.webhookSecret
+      ? cfg.webhookSecret.slice(0, 2) + '••••••' + cfg.webhookSecret.slice(-2)
+      : '',
+    testingMode: Boolean(cfg.testingMode),
+    profitMarginType: cfg.profitMarginType || 'percent',
+    profitMarginValue: Number(cfg.profitMarginValue ?? 15),
+    gameCheckSkus: cfg.gameCheckSkus || {},
+    disabledGames: cfg.disabledGames || [],
+    disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
+    membershipConfig: cfg.membershipConfig || {},
+    flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
+    promoPopup: cfg.promoPopup || { enabled: false },
+    popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
+    gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
+    sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
+    hasOchiStoreApiKey: Boolean(cfg.ochistoreApiKey),
+    ochiStoreApiKeyMasked: cfg.ochistoreApiKey
+      ? cfg.ochistoreApiKey.slice(0, 4) + '••••••••' + cfg.ochistoreApiKey.slice(-4)
+      : '',
+    ochiStoreProxyUrl: cfg.ochistoreProxyUrl || '',
+    hasOchiStoreProxyKey: Boolean(cfg.ochistoreProxyKey),
+    googleClientId: cfg.googleClientId || '',
+    turnstileSiteKey: (process.env.TURNSTILE_SITE_KEY || '').trim(),
+    hasIpaymu: Boolean(process.env.IPAYMU_VA && process.env.IPAYMU_API_KEY),
+  };
+}
+
+app.get('/api/config', async (req, res) => {
+  const cfg = await getConfig();
+  const isAdmin = isValidAdminRequest(req, cfg);
+  res.json({
+    ok: true,
+    runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
+    config: buildClientConfigPayload(cfg, isAdmin),
   });
 });
 
@@ -1787,6 +1790,7 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
       calculateSellingPrice(basePrice, updated)
     );
   }
+  invalidateStoreSnapshotCache();
   res.json({
     ok: true,
     message: 'Konfigurasi berhasil disimpan.',
@@ -1819,6 +1823,7 @@ app.get('/api/site-settings', async (_req, res) => {
 
 app.post('/api/site-settings', requireAdminToken, async (req, res) => {
   const updated = await saveSiteSettings(req.body || {});
+  invalidateStoreSnapshotCache();
   res.json({
     ok: true,
     message: 'Pengaturan tampilan, banner & Telegram berhasil disimpan.',
@@ -1893,6 +1898,7 @@ app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, re
   const thumbnail = String(req.body?.thumbnail || '').trim();
   try {
     const updated = await updateGameThumbnail(gameId, thumbnail);
+    invalidateStoreSnapshotCache();
     return res.json({ ok: true, game: updated });
   } catch (err) {
     return res.status(404).json({ ok: false, error: `Game tidak ditemukan: ${err.message}` });
@@ -2095,6 +2101,7 @@ app.post('/api/admin/ochistore/sync-roblox', requireAdminToken, async (req, res)
     }
 
     await saveConfig({ ochistoreMeta: nextOchiMeta });
+    invalidateStoreSnapshotCache();
     return res.json({
       ok: true,
       gameId,
@@ -2222,6 +2229,7 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
         await saveConfig({ productDropdowns: nextDd });
       }
     }
+    invalidateStoreSnapshotCache();
     return res.status(201).json({ ok: true, product: created });
   } catch (err) {
     return res.status(400).json({
@@ -2256,6 +2264,7 @@ app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
       }
       await saveConfig({ productDropdowns: nextDd });
     }
+    invalidateStoreSnapshotCache();
     return res.json({ ok: true, product: updated });
   } catch (err) {
     return res.status(400).json({ ok: false, error: `Gagal update produk: ${err.message}` });
@@ -2416,6 +2425,7 @@ app.delete('/api/admin/products/:id', requireAdminToken, async (req, res) => {
       error: 'Produk Digiflazz tidak bisa dihapus permanen (nonaktifkan saja via toggle Aktif).',
     });
   }
+  invalidateStoreSnapshotCache();
   return res.json({ ok: true, message: 'Produk manual berhasil dihapus.' });
 });
 
@@ -2728,6 +2738,7 @@ app.post('/api/price-list', requireAdminToken, async (req, res) => {
     if (cmd === 'prepaid') {
       await syncPrepaidWithCatalogAndDb(upstream.json.data, cfg);
     }
+    invalidateStoreSnapshotCache();
 
     return res.json({
       ok: true,
@@ -2851,15 +2862,7 @@ function getAllGamesMerged(dbGames = []) {
   return [...baseCatalog, ...customGames];
 }
 
-app.get('/api/store/games', async (req, res) => {
-  const [cfg, cached, dbGames, dbProducts, buyer] = await Promise.all([
-    getConfig(),
-    getPricelistCache('prepaid'),
-    listGames(),
-    listAllProducts(),
-    getBuyerFromReq(req),
-  ]);
-  const isAdmin = isValidAdminRequest(req, cfg);
+function buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdmin }) {
   const discountPct = isAdmin ? 0 : getBuyerMembershipDiscount(buyer, cfg);
   const productDiscounts = cfg.productDiscounts || {};
   const productDropdowns = cfg.productDropdowns || {};
@@ -3026,13 +3029,76 @@ app.get('/api/store/games', async (req, res) => {
     });
   }
 
-  res.json({
-    ok: true,
+  return {
     hasCredentials: Boolean(cfg.username && cfg.apiKey),
     testingMode: Boolean(cfg.testingMode),
     lastSync: cached?.meta?.fetchedAt || null,
     totalCachedProducts: prepaidList.length,
     games,
+  };
+}
+
+let storeSnapshotCache = null;
+let storeSnapshotAt = 0;
+const STORE_SNAPSHOT_TTL_MS = 30 * 1000;
+
+function invalidateStoreSnapshotCache() {
+  storeSnapshotCache = null;
+  storeSnapshotAt = 0;
+}
+
+async function getStoreSnapshotCached() {
+  const now = Date.now();
+  if (storeSnapshotCache && now - storeSnapshotAt < STORE_SNAPSHOT_TTL_MS) {
+    return storeSnapshotCache;
+  }
+  const [cfg, siteSettings, cached, dbGames, dbProducts] = await Promise.all([
+    getConfig(),
+    getSiteSettings(),
+    getPricelistCache('prepaid'),
+    listGames(),
+    listAllProducts(),
+  ]);
+  storeSnapshotCache = { cfg, siteSettings, cached, dbGames, dbProducts };
+  storeSnapshotAt = Date.now();
+  return storeSnapshotCache;
+}
+
+app.get('/api/bootstrap', async (req, res) => {
+  try {
+    const hasAuth = Boolean(req.get('authorization'));
+    const [snapshot, buyer] = await Promise.all([
+      getStoreSnapshotCached(),
+      hasAuth ? getBuyerFromReq(req) : Promise.resolve(null),
+    ]);
+    const { cfg, siteSettings, cached, dbGames, dbProducts } = snapshot;
+    const isAdmin = isValidAdminRequest(req, cfg);
+    res.json({
+      ok: true,
+      runtime: IS_SERVERLESS ? 'netlify' : 'localhost',
+      settings: sanitizeSiteSettingsForClient(siteSettings),
+      paymentAccounts: PAYMENT_ACCOUNTS,
+      config: buildClientConfigPayload(cfg, isAdmin),
+      isAdmin,
+      buyer: buyer ? sanitizeBuyer(buyer) : null,
+      ...buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdmin }),
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/store/games', async (req, res) => {
+  const hasAuth = Boolean(req.get('authorization'));
+  const [snapshot, buyer] = await Promise.all([
+    getStoreSnapshotCached(),
+    hasAuth ? getBuyerFromReq(req) : Promise.resolve(null),
+  ]);
+  const { cfg, cached, dbGames, dbProducts } = snapshot;
+  const isAdmin = isValidAdminRequest(req, cfg);
+  res.json({
+    ok: true,
+    ...buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdmin }),
   });
 });
 
@@ -5103,6 +5169,7 @@ app.post('/api/admin/games', requireAdminToken, async (req, res) => {
       dropdown2Label,
       dropdown2Options,
     });
+    invalidateStoreSnapshotCache();
     return res.status(201).json({ ok: true, game });
   } catch (err) {
     return res.status(400).json({ ok: false, error: `Gagal menambah game: ${err.message}` });
@@ -5115,6 +5182,7 @@ app.patch('/api/admin/games/:id', requireAdminToken, async (req, res) => {
     if (out.error === 'NOT_FOUND') {
       return res.status(404).json({ ok: false, error: 'Kategori game tidak ditemukan.' });
     }
+    invalidateStoreSnapshotCache();
     return res.json({ ok: true, game: out.game });
   } catch (err) {
     return res.status(400).json({ ok: false, error: `Gagal memperbarui game: ${err.message}` });
@@ -5129,6 +5197,7 @@ app.delete('/api/admin/games/:id', requireAdminToken, async (req, res) => {
   if (out.error === 'BUILTIN_GAME') {
     return res.status(400).json({ ok: false, error: 'Game bawaan tidak dapat dihapus (nonaktifkan via toggle).' });
   }
+  invalidateStoreSnapshotCache();
   return res.json({ ok: true });
 });
 

@@ -287,12 +287,14 @@ function applySiteSettings(s) {
       logoImg.style.display = 'block';
     }
   }
-  if (s.hero_banner_url) {
-    const heroImg = $('.hero-bg-img');
-    if (heroImg) {
-      heroImg.src = s.hero_banner_url;
-      heroImg.style.display = 'block';
+  const heroImg = $('.hero-bg-img');
+  if (heroImg) {
+    const nextSrc = String(s.hero_banner_url || '').trim() || '/images/hero-banner.jpg';
+    if (heroImg.getAttribute('src') !== nextSrc) {
+      heroImg.src = nextSrc;
     }
+    heroImg.hidden = false;
+    heroImg.style.display = 'block';
   }
   const heroSub = $('.hero-copy p');
   if (heroSub && s.hero_subtitle) heroSub.textContent = s.hero_subtitle;
@@ -312,12 +314,34 @@ function applySiteSettings(s) {
   }
 }
 
+function saveBuyerHint(buyer) {
+  try {
+    if (buyer && typeof buyer === 'object') {
+      sessionStorage.setItem(
+        'tomsky_buyer_hint',
+        JSON.stringify({
+          id: buyer.id,
+          name: buyer.name,
+          username: buyer.username,
+          whatsapp: buyer.whatsapp || '',
+          balance: Number(buyer.balance || 0),
+          membershipTier: buyer.membershipTier || 'regular',
+        })
+      );
+    } else {
+      sessionStorage.removeItem('tomsky_buyer_hint');
+    }
+  } catch {}
+}
+
 function saveBuyerSession(token, rememberMe = true) {
   state.buyerToken = token || '';
   localStorage.removeItem('tomsky_buyer_token');
   sessionStorage.removeItem('tomsky_buyer_token');
   if (token) {
     (rememberMe ? localStorage : sessionStorage).setItem('tomsky_buyer_token', token);
+  } else {
+    saveBuyerHint(null);
   }
 }
 
@@ -330,6 +354,49 @@ function saveAdminSession(token, rememberMe = true) {
   }
 }
 
+function isOnAdminRoute() {
+  if ($('#view-admin')?.classList.contains('active')) return true;
+  const h = String(window.location.hash || '').toLowerCase();
+  const p = String(window.location.pathname || '').toLowerCase();
+  return h.startsWith('#/admin') || p.startsWith('/admin');
+}
+
+function hydrateInitialSessionFast() {
+  try {
+    localStorage.removeItem('tomsky_cached_site_settings');
+    localStorage.removeItem('tomsky_cached_games');
+  } catch {}
+
+  if (state.buyerToken) {
+    try {
+      const rawHint = sessionStorage.getItem('tomsky_buyer_hint');
+      if (rawHint) {
+        const parsed = JSON.parse(rawHint);
+        if (parsed && parsed.username) state.buyer = parsed;
+      }
+    } catch {}
+  } else {
+    saveBuyerHint(null);
+  }
+
+  if (state.adminToken && state.adminToken.includes('.')) {
+    try {
+      const b64 = state.adminToken.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+      const pad = b64 + '==='.slice((b64.length + 3) % 4);
+      const payload = JSON.parse(atob(pad));
+      if (payload?.exp && payload.exp >= Date.now()) {
+        state.adminUnlocked = true;
+      } else {
+        state.adminUnlocked = false;
+        saveAdminSession('');
+      }
+    } catch {
+      state.adminUnlocked = false;
+    }
+  }
+  updateBuyerUI();
+}
+
 async function restoreAdminSession() {
   if (!state.adminToken) return;
   const res = await apiFetch('/api/admin/me');
@@ -338,10 +405,13 @@ async function restoreAdminSession() {
     updateBuyerUI();
     $('#admin-lock-screen').hidden = true;
     $('#admin-dashboard-content').hidden = false;
-    loadAdminData();
+    if (isOnAdminRoute()) {
+      loadAdminData();
+    }
   } else {
     state.adminUnlocked = false;
     saveAdminSession('');
+    updateBuyerUI();
   }
 }
 
@@ -476,136 +546,129 @@ function renderGamesSkeleton() {
     .join('');
 }
 
-// --- Initial Load ---
+function applyBootstrapConfig(cfgData) {
+  if (!cfgData) return;
+  state.config = cfgData;
+  $('#testing-mode-badge').hidden = true;
+  $('#cred-status-pill').hidden = true;
+  $('#buyer-no-cred-alert').hidden = true;
+
+  $('#cfg-username').value = state.config.username || '';
+  $('#cfg-apikey-hint').textContent = state.config.hasApiKey
+    ? `Production Key tersimpan: ${state.config.apiKeyMasked}`
+    : 'Belum ada Production API Key tersimpan.';
+  $('#cfg-dev-apikey-hint').textContent = state.config.hasDevApiKey
+    ? `Dev Key tersimpan: ${state.config.devApiKeyMasked}`
+    : 'Belum ada Development Key (opsional untuk Mode Testing).';
+  $('#cfg-testing-mode').checked = Boolean(state.config.testingMode);
+  if ($('#set-sheets-webhook-url')) {
+    $('#set-sheets-webhook-url').value = state.config.sheetsWebhookUrl || '';
+  }
+  $('#margin-type').value = state.config.profitMarginType || 'percent';
+  $('#margin-value').value = state.config.profitMarginValue ?? 15;
+  if ($('#cfg-google-client-id')) {
+    $('#cfg-google-client-id').value = state.config.googleClientId || '';
+  }
+  if ($('#cfg-ochi-apikey-hint')) {
+    $('#cfg-ochi-apikey-hint').textContent = state.config.hasOchiStoreApiKey
+      ? `API Key OchiStore tersimpan: ${state.config.ochiStoreApiKeyMasked}`
+      : 'Belum ada API Key OchiStore tersimpan.';
+  }
+  if ($('#cfg-ochi-proxy-url')) {
+    $('#cfg-ochi-proxy-url').value = state.config.ochiStoreProxyUrl || '';
+  }
+  populatePromoPopupAdminForm(state.config.promoPopup || {});
+  const mc = state.config.membershipConfig || {};
+  if ($('#adm-mbr-tom-disc')) $('#adm-mbr-tom-disc').value = mc.tom?.discountPercent ?? 1;
+  if ($('#adm-mbr-tom-price')) $('#adm-mbr-tom-price').value = mc.tom?.price ?? 50000;
+  if ($('#adm-mbr-tomtom-disc')) $('#adm-mbr-tomtom-disc').value = mc.tomtom?.discountPercent ?? 2;
+  if ($('#adm-mbr-tomtom-price')) $('#adm-mbr-tomtom-price').value = mc.tomtom?.price ?? 100000;
+  if ($('#adm-mbr-tomtomtom-disc')) $('#adm-mbr-tomtomtom-disc').value = mc.tomtomtom?.discountPercent ?? 3;
+  if ($('#adm-mbr-tomtomtom-price')) $('#adm-mbr-tomtomtom-price').value = mc.tomtomtom?.price ?? 300000;
+  initGoogleSignIn(state.config.googleClientId || '');
+  initTurnstileWidgets(state.config.turnstileSiteKey || '');
+
+  const disabledPays = new Set((state.config.disabledPayments || []).map((x) => String(x).toUpperCase()));
+  $$('.adm-pay-toggle').forEach((chk) => {
+    chk.checked = !disabledPays.has(chk.value.toUpperCase());
+  });
+  if (disabledPays.has(String(state.selectedPayment || '').toUpperCase())) {
+    const fallbackOrder = ['QRIS', 'SALDO_BUYER', 'DANA', 'GOPAY', 'BCA', 'BRI', 'MANDIRI', 'BNI', 'OVO', 'IPAYMU'];
+    state.selectedPayment = fallbackOrder.find((m) => !disabledPays.has(m)) || 'QRIS';
+    updatePaymentTriggerUI();
+  }
+}
+
+// --- Initial Load (Single-Call Bootstrap, Tanpa Stale Cache) ---
 async function loadConfigAndStore() {
-  // 1. Tampilkan cache instan (0ms) atau animasi skeleton loading agar tidak pernah blank
   try {
-    const cachedSite = localStorage.getItem('tomsky_cached_site_settings');
-    if (cachedSite) applySiteSettings(JSON.parse(cachedSite));
+    localStorage.removeItem('tomsky_cached_site_settings');
+    localStorage.removeItem('tomsky_cached_games');
   } catch {}
-  try {
-    const cachedGames = localStorage.getItem('tomsky_cached_games');
-    if (cachedGames) {
-      const parsed = JSON.parse(cachedGames);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        state.games = parsed;
-        renderGamesGrid();
-      } else {
-        renderGamesSkeleton();
-      }
-    } else {
-      renderGamesSkeleton();
-    }
-  } catch {
+  if (state.games.length === 0) {
     renderGamesSkeleton();
   }
 
-  // 2. Muat semua endpoint secara paralel independen (banner & payment tidak menunggu pricelist)
-  const sitePromise = apiFetch('/api/site-settings').then((siteRes) => {
-    if (siteRes.data?.ok && siteRes.data.settings) {
-      applySiteSettings(siteRes.data.settings);
-      try {
-        localStorage.setItem('tomsky_cached_site_settings', JSON.stringify(siteRes.data.settings));
-      } catch {}
-    }
-  });
-
-  const payPromise = apiFetch('/api/payment-accounts').then((payRes) => {
-    if (payRes.data?.ok) {
-      state.paymentAccounts = payRes.data.accounts || [];
-    }
-  });
-
-  const cfgPromise = apiFetch('/api/config').then((cfgRes) => {
-    if (!cfgRes.data?.ok) return;
-    state.config = cfgRes.data.config;
-    $('#testing-mode-badge').hidden = true;
-    $('#cred-status-pill').hidden = true;
-    $('#buyer-no-cred-alert').hidden = true;
-
-    // Populate settings form
-    $('#cfg-username').value = state.config.username || '';
-    $('#cfg-apikey-hint').textContent = state.config.hasApiKey
-      ? `Production Key tersimpan: ${state.config.apiKeyMasked}`
-      : 'Belum ada Production API Key tersimpan.';
-    $('#cfg-dev-apikey-hint').textContent = state.config.hasDevApiKey
-      ? `Dev Key tersimpan: ${state.config.devApiKeyMasked}`
-      : 'Belum ada Development Key (opsional untuk Mode Testing).';
-    $('#cfg-testing-mode').checked = Boolean(state.config.testingMode);
-    if ($('#set-sheets-webhook-url')) {
-      $('#set-sheets-webhook-url').value = state.config.sheetsWebhookUrl || '';
-    }
-    $('#margin-type').value = state.config.profitMarginType || 'percent';
-    $('#margin-value').value = state.config.profitMarginValue ?? 15;
-    if ($('#cfg-google-client-id')) {
-      $('#cfg-google-client-id').value = state.config.googleClientId || '';
-    }
-    if ($('#cfg-ochi-apikey-hint')) {
-      $('#cfg-ochi-apikey-hint').textContent = state.config.hasOchiStoreApiKey
-        ? `API Key OchiStore tersimpan: ${state.config.ochiStoreApiKeyMasked}`
-        : 'Belum ada API Key OchiStore tersimpan.';
-    }
-    if ($('#cfg-ochi-proxy-url')) {
-      $('#cfg-ochi-proxy-url').value = state.config.ochiStoreProxyUrl || '';
-    }
-    populatePromoPopupAdminForm(state.config.promoPopup || {});
-    const mc = state.config.membershipConfig || {};
-    if ($('#adm-mbr-tom-disc')) $('#adm-mbr-tom-disc').value = mc.tom?.discountPercent ?? 1;
-    if ($('#adm-mbr-tom-price')) $('#adm-mbr-tom-price').value = mc.tom?.price ?? 50000;
-    if ($('#adm-mbr-tomtom-disc')) $('#adm-mbr-tomtom-disc').value = mc.tomtom?.discountPercent ?? 2;
-    if ($('#adm-mbr-tomtom-price')) $('#adm-mbr-tomtom-price').value = mc.tomtom?.price ?? 100000;
-    if ($('#adm-mbr-tomtomtom-disc')) $('#adm-mbr-tomtomtom-disc').value = mc.tomtomtom?.discountPercent ?? 3;
-    if ($('#adm-mbr-tomtomtom-price')) $('#adm-mbr-tomtomtom-price').value = mc.tomtomtom?.price ?? 300000;
-    initGoogleSignIn(state.config.googleClientId || '');
-    initTurnstileWidgets(state.config.turnstileSiteKey || '');
-
-    const disabledPays = new Set((state.config.disabledPayments || []).map((x) => String(x).toUpperCase()));
-    $$('.adm-pay-toggle').forEach((chk) => {
-      chk.checked = !disabledPays.has(chk.value.toUpperCase());
-    });
-    if (disabledPays.has(String(state.selectedPayment || '').toUpperCase())) {
-      const fallbackOrder = ['QRIS', 'SALDO_BUYER', 'DANA', 'GOPAY', 'BCA', 'BRI', 'MANDIRI', 'BNI', 'OVO', 'IPAYMU'];
-      state.selectedPayment = fallbackOrder.find((m) => !disabledPays.has(m)) || 'QRIS';
-      updatePaymentTriggerUI();
-    }
-  });
-
-  const storePromise = apiFetch('/api/store/games').then((storeRes) => {
-    if (storeRes.data?.ok) {
-      state.games = storeRes.data.games || [];
-      renderGamesGrid();
-      populatePromoPopupGamesSelect();
-      if (state.pendingOrderGameId) {
-        const pendingMatch = state.games.find(
-          (g) => g.id === state.pendingOrderGameId || g.slug === state.pendingOrderGameId
-        );
-        if (pendingMatch) {
-          state.pendingOrderGameId = null;
-          openGameOrder(pendingMatch.id, false);
-        }
-      }
-      try {
-        localStorage.setItem('tomsky_cached_games', JSON.stringify(state.games));
-      } catch {}
-      if (state.selectedGame) {
-        const updated = state.games.find((g) => g.id === state.selectedGame.id);
-        if (updated) {
-          state.selectedGame = updated;
-          renderOrderProducts();
-        }
-      }
-    } else if (state.games.length === 0) {
-      // Render Flash Sale strip
-  renderFlashSaleSection();
-
-  const grid = $('#games-grid');
+  const bootRes = await apiFetch('/api/bootstrap');
+  if (!bootRes.data?.ok) {
+    renderFlashSaleSection();
+    if (state.games.length === 0) {
+      const grid = $('#games-grid');
       if (grid) {
         grid.innerHTML = `<div class="empty-state">Gagal memuat produk dari server. <button type="button" class="btn btn-primary btn-xs" onclick="loadConfigAndStore()">Coba Lagi</button></div>`;
       }
     }
-  });
+    return;
+  }
 
-  await Promise.allSettled([sitePromise, payPromise, cfgPromise, storePromise]);
+  const d = bootRes.data;
+  if (d.settings) applySiteSettings(d.settings);
+  if (Array.isArray(d.paymentAccounts)) {
+    state.paymentAccounts = d.paymentAccounts;
+  }
+  if (d.config) applyBootstrapConfig(d.config);
+
+  if (state.adminToken && !d.isAdmin) {
+    state.adminUnlocked = false;
+    saveAdminSession('');
+  } else {
+    state.adminUnlocked = Boolean(d.isAdmin);
+    if (state.adminUnlocked) {
+      if ($('#admin-lock-screen')) $('#admin-lock-screen').hidden = true;
+      if ($('#admin-dashboard-content')) $('#admin-dashboard-content').hidden = false;
+    }
+  }
+
+  if (d.buyer) {
+    state.buyer = d.buyer;
+    saveBuyerHint(d.buyer);
+  } else {
+    state.buyer = null;
+    if (state.buyerToken) saveBuyerSession('');
+    else saveBuyerHint(null);
+  }
+  updateBuyerUI();
+
+  state.games = d.games || [];
+  renderGamesGrid();
+  populatePromoPopupGamesSelect();
+  if (state.pendingOrderGameId) {
+    const pendingMatch = state.games.find(
+      (g) => g.id === state.pendingOrderGameId || g.slug === state.pendingOrderGameId
+    );
+    if (pendingMatch) {
+      state.pendingOrderGameId = null;
+      openGameOrder(pendingMatch.id, false);
+    }
+  }
+  if (state.selectedGame) {
+    const updated = state.games.find((g) => g.id === state.selectedGame.id);
+    if (updated) {
+      state.selectedGame = updated;
+      renderOrderProducts();
+    }
+  }
+
   maybeShowInitialPromoPopup();
 }
 
@@ -740,9 +803,7 @@ function maybeShowInitialPromoPopup() {
   if (dismissedVer === curVer) return;
 
   state.promoPopupShownThisSession = true;
-  setTimeout(() => {
-    openPromoPopupModal(promo, { isPreview: false });
-  }, 400);
+  openPromoPopupModal(promo, { isPreview: false });
 }
 
 // --- Flash Sale Section ---
@@ -3124,6 +3185,7 @@ function updateBuyerUI() {
 async function loadBuyerProfile() {
   if (!state.buyerToken) {
     state.buyer = null;
+    saveBuyerHint(null);
     updateBuyerUI();
     return;
   }
@@ -3131,11 +3193,12 @@ async function loadBuyerProfile() {
   if (!res.data?.ok) {
     state.buyerToken = '';
     state.buyer = null;
-    localStorage.removeItem('tomsky_buyer_token');
+    saveBuyerSession('');
     updateBuyerUI();
     return;
   }
   state.buyer = res.data.buyer;
+  saveBuyerHint(state.buyer);
   updateBuyerUI();
 
   const deposits = res.data.deposits || [];
@@ -4558,8 +4621,8 @@ document.addEventListener('DOMContentLoaded', () => {
     applyLanguage(cur === 'id' ? 'en' : 'id');
   });
 
+  hydrateInitialSessionFast();
   loadConfigAndStore();
-  if (state.buyerToken) loadBuyerProfile();
 
   $('#webhook-endpoint-url').textContent = `${window.location.origin}/webhook/digiflazz`;
 
@@ -6096,8 +6159,10 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Pulihkan sesi Admin & Buyer jika tersimpan, lalu terapkan routing
-  restoreAdminSession();
+  // Terapkan routing & muat data Admin jika sedang di /admin
   applyRoute(window.location.hash);
+  if (state.adminUnlocked && isOnAdminRoute()) {
+    loadAdminData();
+  }
   window.addEventListener('hashchange', () => applyRoute(window.location.hash));
 });
