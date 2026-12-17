@@ -1849,6 +1849,25 @@
               </div>
             </div>
 
+            <div class="panel" id="panel-shopeepay-token">
+              <h3>ShopeePay Partner Token (QRIS Otomatis)</h3>
+              <p class="panel-subtitle">Perbarui token <code>X-Merchant-Token</code> langsung dari dashboard tanpa buka terminal VPS. Token baru akan diuji live ke ShopeePay sebelum disimpan.</p>
+              <div id="shopeepay-status-box" class="alert-banner info" style="margin-top:10px;font-size:0.82rem;">
+                Klik "Cek Status Token Sekarang" untuk memeriksa sesi ShopeePay.
+              </div>
+              <div class="stack-form" style="margin-top: 12px;">
+                <div class="field">
+                  <label for="cfg-shopeepay-token">X-Merchant-Token ShopeePay Partner</label>
+                  <input type="password" id="cfg-shopeepay-token" autocomplete="off" placeholder="Paste X-Merchant-Token (diawali B:...)" />
+                  <small class="field-hint">Buka <code>partner.shopee.co.id</code> &rarr; Riwayat Transaksi &rarr; F12 &rarr; Network &rarr; cari <code>get-transaction-list</code> &rarr; salin nilai <code>X-Merchant-Token</code>.</small>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button type="button" id="btn-save-shopeepay-token" class="btn btn-primary btn-sm">Simpan &amp; Verifikasi Token</button>
+                  <button type="button" id="btn-check-shopeepay-status" class="btn btn-secondary btn-sm">&#128260; Cek Status Token Sekarang</button>
+                </div>
+              </div>
+            </div>
+
             <div class="panel">
               <h3>Panduan Deploy ke Netlify</h3>
               <p class="panel-subtitle">Project ini sudah dilengkapi <code>netlify.toml</code> dan <code>netlify/functions/api.js</code>.</p>
@@ -2033,6 +2052,13 @@
               </div>
               <button type="submit" class="btn btn-primary" style="margin-top:12px;">Simpan Metode Pembayaran</button>
             </form>
+            <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div>
+                <strong style="font-size:0.88rem;">Token QRIS ShopeePay Otomatis</strong>
+                <div class="panel-subtitle" style="margin-top:2px;">Token ShopeePay kedaluwarsa? Perbarui langsung dari pengaturan API tanpa buka terminal.</div>
+              </div>
+              <button type="button" id="btn-goto-shopeepay-token" class="btn btn-secondary btn-sm">&#128273; Update Token ShopeePay QRIS &rarr;</button>
+            </div>
           </div>
         </div>
           </div>
@@ -2382,6 +2408,6 @@
     <span>💬 CHAT CS</span>
   </a>
 
-  <script src="/app.js?v=1.8.2"></script>
+  <script src="/app.js?v=1.8.5"></script>
 </body>
 </html>

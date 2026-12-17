@@ -475,20 +475,64 @@ async function getSiteSettings() {
   };
 }
 
+async function getSiteSettingsLight() {
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT id, store_name, hero_title, hero_subtitle, flash_sale_enabled, flash_sale_end,
+            telegram_chat_id, profit_margin_percent, maintenance_mode, updated_at,
+            (telegram_bot_token <> '') AS "hasTelegramToken",
+            CASE WHEN logo_url LIKE 'data:image/%' THEN '/media/logo?v=' || substr(md5(logo_url), 1, 10) ELSE COALESCE(logo_url, '') END AS logo_url,
+            CASE WHEN hero_banner_url LIKE 'data:image/%' THEN '/media/hero?v=' || substr(md5(hero_banner_url), 1, 10) ELSE COALESCE(hero_banner_url, '') END AS hero_banner_url
+     FROM "site_settings" WHERE id = 'default'`
+  );
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return getSiteSettings();
+  }
+  const r = rows[0];
+  return {
+    id: 'default',
+    store_name: r.store_name || 'Tomsky Shop',
+    logo_url: r.logo_url || '',
+    hero_banner_url: r.hero_banner_url || '',
+    hero_title: r.hero_title || 'Masuk untuk mulai top up!',
+    hero_subtitle:
+      r.hero_subtitle ||
+      'Top-up game cepat, aman, dan cek ID & nickname otomatis langsung dari server.',
+    flash_sale_enabled: Boolean(r.flash_sale_enabled),
+    flash_sale_end: r.flash_sale_end || '',
+    telegram_bot_token: '',
+    hasTelegramToken: Boolean(r.hasTelegramToken || process.env.TELEGRAM_BOT_TOKEN),
+    telegram_chat_id: r.telegram_chat_id || process.env.TELEGRAM_CHAT_ID || '',
+    profit_margin_percent: Number(r.profit_margin_percent ?? 15),
+    maintenance_mode: Boolean(r.maintenance_mode),
+    updated_at: r.updated_at || null,
+  };
+}
+
+async function getSiteSettingMediaRaw(field) {
+  const safeField = field === 'logo_url' ? 'logo_url' : 'hero_banner_url';
+  const row = await prisma.siteSetting.findUnique({
+    where: { id: 'default' },
+    select: { [safeField]: true },
+  });
+  return row?.[safeField] || '';
+}
+
 async function saveSiteSettings(partial = {}) {
   const current = await getSiteSettings();
+  const rawLogo = typeof partial.logo_url === 'string' ? partial.logo_url.trim() : null;
+  const rawHero = typeof partial.hero_banner_url === 'string' ? partial.hero_banner_url.trim() : null;
   const next = {
     store_name:
       typeof partial.store_name === 'string' && partial.store_name.trim() !== ''
         ? partial.store_name.trim()
         : current.store_name,
     logo_url:
-      typeof partial.logo_url === 'string'
-        ? partial.logo_url.trim()
+      rawLogo !== null && !rawLogo.startsWith('/media/')
+        ? rawLogo
         : current.logo_url,
     hero_banner_url:
-      typeof partial.hero_banner_url === 'string'
-        ? partial.hero_banner_url.trim()
+      rawHero !== null && !rawHero.startsWith('/media/')
+        ? rawHero
         : current.hero_banner_url,
     hero_title:
       typeof partial.hero_title === 'string' && partial.hero_title.trim() !== ''
@@ -761,6 +805,31 @@ async function listGames({ onlyActive = false } = {}) {
   });
 }
 
+async function listGamesLight({ onlyActive = false } = {}) {
+  const whereClause = onlyActive ? 'WHERE is_active = true' : '';
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT id, name, slug, input_fields, is_active,
+            CASE WHEN thumbnail LIKE 'data:image/%' THEN substr(md5(thumbnail), 1, 10) ELSE NULL END AS thumb_hash,
+            CASE WHEN thumbnail LIKE 'data:image/%' THEN '' ELSE COALESCE(thumbnail, '') END AS thumbnail
+     FROM "games" ${whereClause} ORDER BY name ASC`
+  );
+  return (rows || []).map(({ thumb_hash, ...rest }) => ({
+    ...rest,
+    thumbnail: thumb_hash
+      ? `/media/game/${encodeURIComponent(rest.id)}?v=${thumb_hash}`
+      : (rest.thumbnail || ''),
+  }));
+}
+
+async function getGameThumbnailRaw(gameId) {
+  if (!gameId) return '';
+  const row = await prisma.game.findUnique({
+    where: { id: String(gameId) },
+    select: { thumbnail: true },
+  });
+  return row?.thumbnail || '';
+}
+
 async function syncProductsToDb(mappedProducts = []) {
   if (!Array.isArray(mappedProducts) || mappedProducts.length === 0) return;
 
@@ -827,6 +896,37 @@ async function listAllProducts() {
   return prisma.product.findMany({
     orderBy: [{ game_id: 'asc' }, { sell_price: 'asc' }],
   });
+}
+
+async function listAllProductsLight() {
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT id, game_id, sku_code, name, base_price, sell_price, provider_type,
+            is_custom_price, is_custom_name, is_active,
+            CASE WHEN image_url LIKE 'data:image/%' THEN substr(md5(image_url), 1, 10) ELSE NULL END AS image_hash,
+            CASE WHEN image_url LIKE 'data:image/%' THEN '' ELSE COALESCE(image_url, '') END AS image_url
+     FROM "products" ORDER BY game_id ASC, sell_price ASC`
+  );
+  return (rows || []).map(({ image_hash, ...rest }) => ({
+    ...rest,
+    image_url: image_hash
+      ? `/media/product/${encodeURIComponent(rest.sku_code)}?v=${image_hash}`
+      : (rest.image_url || ''),
+  }));
+}
+
+async function getProductImageRaw(skuOrId) {
+  if (!skuOrId) return '';
+  const key = String(skuOrId);
+  const bySku = await prisma.product.findUnique({
+    where: { sku_code: key },
+    select: { image_url: true },
+  });
+  if (bySku?.image_url) return bySku.image_url;
+  const byId = await prisma.product.findUnique({
+    where: { id: key },
+    select: { image_url: true },
+  });
+  return byId?.image_url || '';
 }
 
 async function recalculateNonCustomProductPrices(calcFn) {
@@ -933,7 +1033,7 @@ async function updateProductById(id, patch = {}) {
     data.sell_price = Math.max(0, Math.round(Number(patch.sell_price)));
     data.is_custom_price = true;
   }
-  if (typeof patch.image_url === 'string') {
+  if (typeof patch.image_url === 'string' && !patch.image_url.trim().startsWith('/media/')) {
     data.image_url = patch.image_url.trim();
   }
   if (typeof patch.is_active === 'boolean') {
@@ -1685,7 +1785,7 @@ async function updateCustomGame(id, patch = {}) {
   };
 
   const nextThumb =
-    patch.thumbnail !== undefined
+    patch.thumbnail !== undefined && !String(patch.thumbnail || '').trim().startsWith('/media/')
       ? String(patch.thumbnail || '').trim() || null
       : existing.thumbnail;
 
@@ -1812,6 +1912,8 @@ module.exports = {
   approveDeposit,
   rejectDeposit,
   getSiteSettings,
+  getSiteSettingsLight,
+  getSiteSettingMediaRaw,
   saveSiteSettings,
   updateGameThumbnail,
   sendTelegramAlert,
@@ -1819,9 +1921,13 @@ module.exports = {
   sendManualOrderToGoogleSheets,
   syncGamesCatalog,
   listGames,
+  listGamesLight,
+  getGameThumbnailRaw,
   syncProductsToDb,
   recalculateNonCustomProductPrices,
   listAllProducts,
+  listAllProductsLight,
+  getProductImageRaw,
   createManualProduct,
   updateProductById,
   deleteManualProductById,

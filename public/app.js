@@ -103,12 +103,17 @@ async function apiFetch(url, options = {}) {
 
 // --- Navigation ---
 function switchView(viewName) {
+  const prevActive = $('.view-section.active');
+  const viewChanged = !prevActive || prevActive.id !== `view-${viewName}`;
   $$('.nav-tab').forEach((btn) =>
     btn.classList.toggle('active', btn.dataset.view === viewName)
   );
   $$('.view-section').forEach((sec) =>
     sec.classList.toggle('active', sec.id === `view-${viewName}`)
   );
+  if (viewChanged) {
+    window.scrollTo(0, 0);
+  }
   if (viewName === 'buyerpanel') {
     if (state.buyerToken) loadBuyerProfile();
     ensureTurnstileRendered();
@@ -147,6 +152,9 @@ function switchAdminTab(tabName) {
   if (state.adminUnlocked && tabName === 'manualcatalog') {
     renderCustomGamesAdminList();
     renderAdminManualCatalogTab();
+  }
+  if (state.adminUnlocked && tabName === 'settings') {
+    loadShopeePayStatus({ verify: false });
   }
 }
 
@@ -316,8 +324,11 @@ function applySiteSettings(s) {
 
 function saveBuyerHint(buyer) {
   try {
+    localStorage.removeItem('tomsky_buyer_hint');
+    sessionStorage.removeItem('tomsky_buyer_hint');
     if (buyer && typeof buyer === 'object') {
-      sessionStorage.setItem(
+      const store = localStorage.getItem('tomsky_buyer_token') ? localStorage : sessionStorage;
+      store.setItem(
         'tomsky_buyer_hint',
         JSON.stringify({
           id: buyer.id,
@@ -328,8 +339,6 @@ function saveBuyerHint(buyer) {
           membershipTier: buyer.membershipTier || 'regular',
         })
       );
-    } else {
-      sessionStorage.removeItem('tomsky_buyer_hint');
     }
   } catch {}
 }
@@ -369,7 +378,9 @@ function hydrateInitialSessionFast() {
 
   if (state.buyerToken) {
     try {
-      const rawHint = sessionStorage.getItem('tomsky_buyer_hint');
+      const rawHint =
+        localStorage.getItem('tomsky_buyer_hint') ||
+        sessionStorage.getItem('tomsky_buyer_hint');
       if (rawHint) {
         const parsed = JSON.parse(rawHint);
         if (parsed && parsed.username) state.buyer = parsed;
@@ -518,9 +529,14 @@ async function handleGoogleCredentialResponse(response) {
   });
   if (res.data?.ok) {
     saveBuyerSession(res.data.token, true);
+    state.buyer = res.data.buyer || null;
+    saveBuyerHint(state.buyer);
+    updateBuyerUI();
     showToast(`Selamat datang, ${res.data.buyer.name}!`);
-    loadBuyerProfile();
     navigateRoute('/');
+    if (res.data.buyer?.membershipTier && res.data.buyer.membershipTier !== 'regular') {
+      loadConfigAndStore();
+    }
   } else {
     showToast(res.data?.error || 'Login Google gagal', 'err');
   }
@@ -648,6 +664,7 @@ async function loadConfigAndStore() {
     else saveBuyerHint(null);
   }
   updateBuyerUI();
+  maybeShowInitialPromoPopup();
 
   state.games = d.games || [];
   renderGamesGrid();
@@ -668,8 +685,6 @@ async function loadConfigAndStore() {
       renderOrderProducts();
     }
   }
-
-  maybeShowInitialPromoPopup();
 }
 
 function populatePromoPopupGamesSelect() {
@@ -769,7 +784,11 @@ function openPromoPopupModal(promo, { isPreview = false } = {}) {
   const imgUrl = String(promo.imageUrl || '').trim();
   if (imgWrap && imgEl) {
     imgWrap.hidden = !imgUrl;
-    if (imgUrl) imgEl.src = imgUrl;
+    if (imgUrl) {
+      imgEl.fetchPriority = 'high';
+      imgEl.decoding = 'async';
+      imgEl.src = imgUrl;
+    }
   }
   if (badgeEl) {
     const b = String(promo.badge || '').trim();
@@ -3318,6 +3337,11 @@ function switchBuyerTab(tabName, updateHash = true) {
   $$('.bp-tab-panel').forEach((panel) =>
     panel.classList.toggle('active', panel.id === `bptab-${tabName}`)
   );
+  const activeBpBtn = $(`.bp-nav-btn[data-bptab="${tabName}"]`);
+  if (activeBpBtn && activeBpBtn.parentElement && activeBpBtn.parentElement.scrollWidth > activeBpBtn.parentElement.clientWidth) {
+    const parent = activeBpBtn.parentElement;
+    parent.scrollLeft = Math.max(0, activeBpBtn.offsetLeft - (parent.clientWidth - activeBpBtn.clientWidth) / 2);
+  }
   if (updateHash && TAB_TO_PROFILE_HASH[tabName] && window.location.hash !== TAB_TO_PROFILE_HASH[tabName]) {
     history.replaceState(null, '', TAB_TO_PROFILE_HASH[tabName]);
   }
@@ -3524,65 +3548,99 @@ async function handleBuyerLogin(e) {
   const username = $('#buyer-login-username').value.trim();
   const password = $('#buyer-login-password').value.trim();
   const rememberMe = Boolean($('#buyer-remember-me')?.checked);
-
-  const res = await apiFetch('/api/buyer/login', {
-    method: 'POST',
-    body: JSON.stringify({
-      username,
-      password,
-      turnstileToken: state.turnstileTokens?.login || '',
-    }),
-  });
-  resetTurnstileWidget('login');
-  if (res.data?.ok) {
-    saveBuyerSession(res.data.token, rememberMe);
-    showToast(`Selamat datang, ${res.data.buyer.name}!`);
-    loadBuyerProfile();
-    navigateRoute('/');
-    return;
+  const submitBtn = e.target?.querySelector('button[type="submit"]');
+  const origBtnText = submitBtn ? submitBtn.textContent : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Memproses...';
   }
 
-  // Jika bukan buyer, cek apakah akun Admin yang login
-  const adminRes = await apiFetch('/api/admin/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password, rememberMe }),
-  });
-  if (adminRes.data?.ok) {
-    state.adminUnlocked = true;
-    saveAdminSession(adminRes.data.adminToken || '', rememberMe);
-    updateBuyerUI();
-    $('#admin-lock-screen').hidden = true;
-    $('#admin-dashboard-content').hidden = false;
-    showToast(rememberMe ? 'Login Admin berhasil (disimpan 30 hari)' : 'Login Admin berhasil');
-    loadConfigAndStore();
-    loadAdminData();
-    navigateRoute('/admin');
-    return;
-  }
+  try {
+    const res = await apiFetch('/api/buyer/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username,
+        password,
+        turnstileToken: state.turnstileTokens?.login || '',
+      }),
+    });
+    resetTurnstileWidget('login');
+    if (res.data?.ok) {
+      saveBuyerSession(res.data.token, rememberMe);
+      state.buyer = res.data.buyer || null;
+      saveBuyerHint(state.buyer);
+      updateBuyerUI();
+      showToast(`Selamat datang, ${res.data.buyer.name}!`);
+      navigateRoute('/');
+      if (res.data.buyer?.membershipTier && res.data.buyer.membershipTier !== 'regular') {
+        loadConfigAndStore();
+      }
+      return;
+    }
 
-  showToast(res.data?.error || 'Login buyer gagal', 'err');
+    // Jika bukan buyer, cek apakah akun Admin yang login
+    const adminRes = await apiFetch('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, rememberMe }),
+    });
+    if (adminRes.data?.ok) {
+      state.adminUnlocked = true;
+      saveAdminSession(adminRes.data.adminToken || '', rememberMe);
+      updateBuyerUI();
+      $('#admin-lock-screen').hidden = true;
+      $('#admin-dashboard-content').hidden = false;
+      showToast(rememberMe ? 'Login Admin berhasil (disimpan 30 hari)' : 'Login Admin berhasil');
+      loadConfigAndStore();
+      loadAdminData();
+      navigateRoute('/admin');
+      return;
+    }
+
+    showToast(res.data?.error || 'Login buyer gagal', 'err');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origBtnText;
+    }
+  }
 }
 
 async function handleBuyerRegister(e) {
   e.preventDefault();
-  const res = await apiFetch('/api/buyer/register', {
-    method: 'POST',
-    body: JSON.stringify({
-      name: $('#buyer-reg-name').value.trim(),
-      username: $('#buyer-reg-username').value.trim(),
-      whatsapp: $('#buyer-reg-wa').value.trim(),
-      password: $('#buyer-reg-password').value.trim(),
-      turnstileToken: state.turnstileTokens?.register || '',
-    }),
-  });
-  resetTurnstileWidget('register');
-  if (res.data?.ok) {
-    saveBuyerSession(res.data.token, true);
-    showToast('Akun Buyer berhasil dibuat!');
-    loadBuyerProfile();
-    navigateRoute('/');
-  } else {
-    showToast(res.data?.error || 'Registrasi gagal', 'err');
+  const submitBtn = e.target?.querySelector('button[type="submit"]');
+  const origBtnText = submitBtn ? submitBtn.textContent : '';
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Mendaftar...';
+  }
+
+  try {
+    const res = await apiFetch('/api/buyer/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: $('#buyer-reg-name').value.trim(),
+        username: $('#buyer-reg-username').value.trim(),
+        whatsapp: $('#buyer-reg-wa').value.trim(),
+        password: $('#buyer-reg-password').value.trim(),
+        turnstileToken: state.turnstileTokens?.register || '',
+      }),
+    });
+    resetTurnstileWidget('register');
+    if (res.data?.ok) {
+      saveBuyerSession(res.data.token, true);
+      state.buyer = res.data.buyer || null;
+      saveBuyerHint(state.buyer);
+      updateBuyerUI();
+      showToast('Akun Buyer berhasil dibuat!');
+      navigateRoute('/');
+    } else {
+      showToast(res.data?.error || 'Registrasi gagal', 'err');
+    }
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = origBtnText;
+    }
   }
 }
 
@@ -4629,6 +4687,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const NAV_ROUTE_MAP = {
     buyer: '/',
     pricelist: '/daftar-harga',
+    buyerpanel: '/profile/riwayat-transaksi',
     tracker: '/tracker',
     admin: '/admin',
   };
@@ -6157,6 +6216,128 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast(err, 'err');
       setOchiStatus(err, true);
     }
+  });
+
+  const setShopeePayBox = (msg, isWarn = false) => {
+    const box = $('#shopeepay-status-box');
+    if (!box) return;
+    box.hidden = false;
+    box.className = `alert-banner ${isWarn ? 'warn' : 'info'}`;
+    box.textContent = msg;
+  };
+
+  window.loadShopeePayStatus = async ({ verify = false } = {}) => {
+    const box = $('#shopeepay-status-box');
+    if (!box) return;
+    setShopeePayBox(verify ? 'Menguji sesi ShopeePay live ke server...' : 'Memeriksa status ShopeePay Detector...');
+    const res = await apiFetch(`/api/admin/shopeepay/status${verify ? '?verify=1' : ''}`);
+    const d = res.data;
+    if (!d?.ok) {
+      setShopeePayBox(d?.error || 'Gagal memeriksa status ShopeePay Detector.', true);
+      return;
+    }
+    if (!d.configured) {
+      setShopeePayBox('SHOPEEPAY_DETECTOR_URL / SHOPEEPAY_DETECTOR_API_KEY belum dikonfigurasi di environment website.', true);
+      return;
+    }
+    if (!d.reachable) {
+      setShopeePayBox(`Detector di VPS tidak dapat dijangkau: ${d.error || 'Timeout / offline'}`, true);
+      return;
+    }
+    const h = d.health || {};
+    const parts = [];
+    if (h.sessionValid === true) {
+      parts.push('Status sesi: AKTIF');
+    } else if (h.sessionValid === false) {
+      parts.push('Status sesi: KEDALUWARSA — segera paste token baru di bawah');
+    } else if (h.tokenConfigured) {
+      parts.push('Status sesi: Token terisi (belum diuji live)');
+    } else {
+      parts.push('Status sesi: Token belum diisi');
+    }
+    if (typeof h.recentTransactions === 'number') {
+      parts.push(`Transaksi 7 hari: ${h.recentTransactions}`);
+    }
+    if (h.tokenSource) {
+      parts.push(`Sumber: ${h.tokenSource === 'dashboard' ? 'Admin Dashboard' : h.tokenSource}`);
+    }
+    if (h.tokenUpdatedAt) {
+      const dt = new Date(h.tokenUpdatedAt);
+      if (!Number.isNaN(dt.getTime())) {
+        parts.push(`Update: ${dt.toLocaleString('id-ID')}`);
+      }
+    }
+    if (!d.supportsRemoteUpdate) {
+      parts.push('⚠️ VPS masih memakai detector versi lama (perbarui server.js 1 kali di VPS untuk aktifkan update dari dashboard)');
+    }
+    setShopeePayBox(parts.join(' • '), h.sessionValid === false || !h.tokenConfigured || !d.supportsRemoteUpdate);
+  };
+
+  $('#btn-check-shopeepay-status')?.addEventListener('click', async () => {
+    const btn = $('#btn-check-shopeepay-status');
+    const orig = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Mengecek...';
+    }
+    try {
+      await loadShopeePayStatus({ verify: true });
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+  });
+
+  $('#btn-save-shopeepay-token')?.addEventListener('click', async () => {
+    const inputEl = $('#cfg-shopeepay-token');
+    const btn = $('#btn-save-shopeepay-token');
+    const token = (inputEl?.value || '').trim();
+    if (!token) {
+      showToast('Paste X-Merchant-Token terlebih dahulu.', 'err');
+      inputEl?.focus();
+      return;
+    }
+    const orig = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Memverifikasi...';
+    }
+    setShopeePayBox('Menguji token ke ShopeePay Partner...');
+    try {
+      const res = await apiFetch('/api/admin/shopeepay/token', {
+        method: 'POST',
+        body: JSON.stringify({ token }),
+      });
+      if (res.data?.ok) {
+        if (inputEl) inputEl.value = '';
+        const dt = res.data.tokenUpdatedAt ? new Date(res.data.tokenUpdatedAt).toLocaleString('id-ID') : 'baru saja';
+        const msg = `Token ShopeePay AKTIF & tersimpan! (Transaksi 7 hari: ${res.data.recentTransactions ?? 0} • Sumber: Admin Dashboard • Update: ${dt})`;
+        setShopeePayBox(msg, false);
+        showToast('Token ShopeePay berhasil diperbarui & aktif!');
+      } else {
+        const errMsg = res.data?.error || 'Gagal memperbarui token ShopeePay.';
+        setShopeePayBox(errMsg, true);
+        showToast(errMsg, 'err');
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+  });
+
+  $('#btn-goto-shopeepay-token')?.addEventListener('click', () => {
+    switchAdminTab('settings');
+    setTimeout(() => {
+      const el = $('#cfg-shopeepay-token');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 100);
   });
 
   // Terapkan routing & muat data Admin jika sedang di /admin

@@ -17,6 +17,11 @@
   status = 200
 
 [[redirects]]
+  from = "/media/*"
+  to = "/.netlify/functions/api/media/:splat"
+  status = 200
+
+[[redirects]]
   from = "/webhook/*"
   to = "/.netlify/functions/api/:splat"
   status = 200
@@ -50,3 +55,8 @@
   for = "/api/*"
   [headers.values]
     Cache-Control = "no-store, no-cache, must-revalidate"
+
+[[headers]]
+  for = "/media/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

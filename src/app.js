@@ -10,6 +10,8 @@ const {
   getConfig,
   saveConfig,
   getSiteSettings,
+  getSiteSettingsLight,
+  getSiteSettingMediaRaw,
   saveSiteSettings,
   updateGameThumbnail,
   sendTelegramAlert,
@@ -17,9 +19,13 @@ const {
   sendManualOrderToGoogleSheets,
   syncGamesCatalog,
   listGames,
+  listGamesLight,
+  getGameThumbnailRaw,
   syncProductsToDb,
   recalculateNonCustomProductPrices,
   listAllProducts,
+  listAllProductsLight,
+  getProductImageRaw,
   createManualProduct,
   updateProductById,
   deleteManualProductById,
@@ -155,7 +161,7 @@ app.use((req, _res, next) => {
 app.use((req, _res, next) => {
   if (req.url.startsWith('/.netlify/functions/api')) {
     req.url = req.url.replace('/.netlify/functions/api', '') || '/';
-    if (!req.url.startsWith('/api') && !req.url.startsWith('/webhook')) {
+    if (!req.url.startsWith('/api') && !req.url.startsWith('/webhook') && !req.url.startsWith('/media')) {
       req.url = '/api' + (req.url.startsWith('/') ? req.url : '/' + req.url);
     }
   }
@@ -462,7 +468,10 @@ app.post('/api/buyer/login', async (req, res) => {
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanPass = String(password || '').trim();
 
-  const buyer = await findBuyerByUsername(cleanUser);
+  const [buyer, cfgCheck] = await Promise.all([
+    findBuyerByUsername(cleanUser),
+    getConfigCached(),
+  ]);
   if (!buyer) {
     return res.status(401).json({
       ok: false,
@@ -490,7 +499,6 @@ app.post('/api/buyer/login', async (req, res) => {
     });
   }
 
-  const cfgCheck = await getConfig();
   const banInfo = cfgCheck.bannedBuyers?.[buyer.id];
   if (banInfo) {
     return res.status(403).json({
@@ -499,18 +507,27 @@ app.post('/api/buyer/login', async (req, res) => {
     });
   }
 
-  const token = buyer.token || crypto.randomBytes(24).toString('hex');
-  const upgradedHash =
-    buyer.passwordHash.startsWith('$2a$') || buyer.passwordHash.startsWith('$2b$')
-      ? buyer.passwordHash
-      : await bcrypt.hash(cleanPass, 10);
+  const needsBcryptUpgrade =
+    !buyer.passwordHash.startsWith('$2a$') && !buyer.passwordHash.startsWith('$2b$');
+  const needsUpdate =
+    !buyer.token ||
+    needsBcryptUpgrade ||
+    Number(buyer.failedLogins || 0) > 0 ||
+    Boolean(buyer.lockedUntil);
 
-  const updatedBuyer = await updateBuyer(buyer.id, {
-    token,
-    passwordHash: upgradedHash,
-    failedLogins: 0,
-    lockedUntil: null,
-  });
+  let updatedBuyer = buyer;
+  if (needsUpdate) {
+    const token = buyer.token || crypto.randomBytes(24).toString('hex');
+    const upgradedHash = needsBcryptUpgrade
+      ? await bcrypt.hash(cleanPass, 10)
+      : buyer.passwordHash;
+    updatedBuyer = await updateBuyer(buyer.id, {
+      token,
+      passwordHash: upgradedHash,
+      failedLogins: 0,
+      lockedUntil: null,
+    });
+  }
 
   return res.json({
     ok: true,
@@ -770,14 +787,17 @@ app.get('/api/buyer/me', async (req, res) => {
   }
   await expireStaleBuyerOrders(buyer.id).catch(() => {});
   const [cfg, deposits, initialTxs, membershipRequests, giftCards] = await Promise.all([
-    getConfig(),
+    getConfigCached(),
     listDeposits({ buyerId: buyer.id }),
     listTransactions({ buyerId: buyer.id }),
     listMembershipRequests({ buyerId: buyer.id }),
     listGiftCards({ buyerId: buyer.id }),
   ]);
   let transactions = initialTxs;
-  const didSync = await syncPendingPaidTransactions(initialTxs, cfg);
+  const didSync = await Promise.race([
+    syncPendingPaidTransactions(initialTxs, cfg).catch(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), 1800)),
+  ]);
   if (didSync) {
     const [freshBuyer, freshTxs] = await Promise.all([
       getBuyerFromReq(req),
@@ -1611,6 +1631,11 @@ function isValidAdminRequest(req, cfg) {
 }
 
 function buildClientConfigPayload(cfg, isAdmin) {
+  const rawPromo = cfg.promoPopup || { enabled: false };
+  const promoPopupClient = {
+    ...rawPromo,
+    imageUrl: toMediaUrl(rawPromo.imageUrl || '', '/media/promo-popup'),
+  };
   if (!isAdmin) {
     return {
       googleClientId: cfg.googleClientId || '',
@@ -1618,7 +1643,7 @@ function buildClientConfigPayload(cfg, isAdmin) {
       profitMarginValue: Number(cfg.profitMarginValue ?? 15),
       membershipConfig: cfg.membershipConfig || {},
       flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
-      promoPopup: cfg.promoPopup || { enabled: false },
+      promoPopup: promoPopupClient,
       popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
       gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
       disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
@@ -1648,7 +1673,7 @@ function buildClientConfigPayload(cfg, isAdmin) {
     disabledPayments: Array.isArray(cfg.disabledPayments) ? cfg.disabledPayments : [],
     membershipConfig: cfg.membershipConfig || {},
     flashSaleConfig: cfg.flashSaleConfig || { enabled: false, endsAt: '', items: [] },
-    promoPopup: cfg.promoPopup || { enabled: false },
+    promoPopup: promoPopupClient,
     popularGameIds: Array.isArray(cfg.popularGameIds) ? cfg.popularGameIds : [],
     gameOrder: Array.isArray(cfg.gameOrder) ? cfg.gameOrder : [],
     sheetsWebhookUrl: cfg.sheetsWebhookUrl || '',
@@ -1770,12 +1795,17 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
     const pp = body.promoPopup;
     const allowedTargets = ['game', 'topup', 'membership', 'giftcard', 'pricelist', 'url'];
     const tType = String(pp.targetType || 'game').trim().toLowerCase();
+    let imgVal = String(pp.imageUrl || '').trim();
+    if (imgVal.startsWith('/media/')) {
+      const existingCfg = await getConfig();
+      imgVal = existingCfg.promoPopup?.imageUrl || '';
+    }
     patch.promoPopup = {
       enabled: Boolean(pp.enabled),
       badge: String(pp.badge || 'PROMO SPESIAL').trim(),
       title: String(pp.title || '').trim(),
       subtitle: String(pp.subtitle || '').trim(),
-      imageUrl: String(pp.imageUrl || '').trim(),
+      imageUrl: imgVal,
       ctaText: String(pp.ctaText || 'Lihat Promo Sekarang').trim() || 'Lihat Promo Sekarang',
       targetType: allowedTargets.includes(tType) ? tType : 'game',
       targetGameId: String(pp.targetGameId || '').trim(),
@@ -1809,15 +1839,17 @@ app.post('/api/config', requireAdminToken, async (req, res) => {
 
 // --- Site Settings Endpoints (Nama Toko, Logo, Banner, Flash Sale & Telegram) ---
 function sanitizeSiteSettingsForClient(s) {
-  const { telegram_bot_token, ...rest } = s;
+  const { telegram_bot_token, hasTelegramToken, ...rest } = s;
   return {
     ...rest,
-    hasTelegramToken: Boolean(telegram_bot_token),
+    hero_banner_url: toMediaUrl(rest.hero_banner_url || '', '/media/hero'),
+    logo_url: toMediaUrl(rest.logo_url || '', '/media/logo'),
+    hasTelegramToken: Boolean(hasTelegramToken ?? telegram_bot_token),
   };
 }
 
 app.get('/api/site-settings', async (_req, res) => {
-  const settings = await getSiteSettings();
+  const settings = await getSiteSettingsLight();
   res.json({ ok: true, settings: sanitizeSiteSettingsForClient(settings) });
 });
 
@@ -1896,6 +1928,9 @@ app.post('/api/admin/sheets/test', requireAdminToken, async (_req, res) => {
 app.post('/api/admin/games/:gameId/thumbnail', requireAdminToken, async (req, res) => {
   const gameId = String(req.params.gameId || '').trim();
   const thumbnail = String(req.body?.thumbnail || '').trim();
+  if (thumbnail.startsWith('/media/')) {
+    return res.json({ ok: true });
+  }
   try {
     const updated = await updateGameThumbnail(gameId, thumbnail);
     invalidateStoreSnapshotCache();
@@ -2180,7 +2215,7 @@ app.delete('/api/admin/dropdown-templates/:id', requireAdminToken, async (req, r
 });
 
 app.get('/api/admin/products', requireAdminToken, async (_req, res) => {
-  const [cfg, rawProducts] = await Promise.all([getConfig(), listAllProducts()]);
+  const [cfg, rawProducts] = await Promise.all([getConfigCached(), listAllProductsLight()]);
   const discMap = cfg.productDiscounts || {};
   const ddMap = cfg.productDropdowns || {};
   const products = rawProducts.map((p) => ({
@@ -2924,7 +2959,10 @@ function buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdm
         return {
           buyer_sku_code: p.buyer_sku_code,
           product_name: override?.is_custom_name ? override.name : p.product_name,
-          image_url: override?.image_url || '',
+          image_url: toMediaUrl(
+            override?.image_url || '',
+            `/media/product/${encodeURIComponent(p.buyer_sku_code)}`
+          ),
           provider_type: 'DIGIFLAZZ',
           category: p.category,
           brand: p.brand,
@@ -2984,7 +3022,10 @@ function buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdm
         matchedProducts.push({
           buyer_sku_code: mp.sku_code,
           product_name: mp.name,
-          image_url: mp.image_url || '',
+          image_url: toMediaUrl(
+            mp.image_url || '',
+            `/media/product/${encodeURIComponent(mp.sku_code)}`
+          ),
           provider_type: mp.provider_type,
           category: game.category,
           brand: game.shortName,
@@ -3009,7 +3050,10 @@ function buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdm
 
     return {
       ...game,
-      thumbnail: dbThumbMap.get(game.id) || game.thumbnail || '',
+      thumbnail: toMediaUrl(
+        dbThumbMap.get(game.id) || game.thumbnail || '',
+        `/media/game/${encodeURIComponent(game.id)}`
+      ),
       disabled: (cfg.disabledGames || []).includes(game.id),
       checkSku,
       autoDetectedCheckSku: autoDetectedSku,
@@ -3040,11 +3084,84 @@ function buildStoreGamesPayload({ cfg, cached, dbGames, dbProducts, buyer, isAdm
 
 let storeSnapshotCache = null;
 let storeSnapshotAt = 0;
+let configCacheData = null;
+let configCacheAt = 0;
 const STORE_SNAPSHOT_TTL_MS = 30 * 1000;
+const MEDIA_CACHE_TTL_MS = 5 * 60 * 1000;
+const mediaBufferCache = new Map();
+
+function isDataImageUrl(val) {
+  return typeof val === 'string' && val.startsWith('data:image/');
+}
+
+function dataUrlHash(val) {
+  return crypto.createHash('md5').update(val).digest('hex').slice(0, 10);
+}
+
+function toMediaUrl(rawVal, pathPrefix) {
+  if (isDataImageUrl(rawVal)) {
+    return `${pathPrefix}?v=${dataUrlHash(rawVal)}`;
+  }
+  return rawVal || '';
+}
+
+function parseDataImageUrl(rawVal) {
+  if (!isDataImageUrl(rawVal)) return null;
+  const m = rawVal.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!m) return null;
+  return {
+    mime: m[1],
+    buffer: Buffer.from(m[2], 'base64'),
+    etag: dataUrlHash(rawVal),
+  };
+}
+
+async function serveCachedMedia(req, res, cacheKey, loadRawFn) {
+  try {
+    const now = Date.now();
+    let item = mediaBufferCache.get(cacheKey);
+    if (!item || now - item.at >= MEDIA_CACHE_TTL_MS) {
+      const rawVal = await loadRawFn();
+      const parsed = parseDataImageUrl(rawVal);
+      if (!parsed) {
+        return res.status(404).end();
+      }
+      item = { ...parsed, at: now };
+      mediaBufferCache.set(cacheKey, item);
+    }
+    const quotedEtag = `"${item.etag}"`;
+    if (req.get('if-none-match') === quotedEtag) {
+      return res.status(304).end();
+    }
+    res.setHeader('Content-Type', item.mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('ETag', quotedEtag);
+    return res.send(item.buffer);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+}
 
 function invalidateStoreSnapshotCache() {
   storeSnapshotCache = null;
   storeSnapshotAt = 0;
+  configCacheData = null;
+  configCacheAt = 0;
+  mediaBufferCache.clear();
+}
+
+async function getConfigCached() {
+  const now = Date.now();
+  if (storeSnapshotCache?.cfg && now - storeSnapshotAt < STORE_SNAPSHOT_TTL_MS) {
+    return storeSnapshotCache.cfg;
+  }
+  if (configCacheData && now - configCacheAt < STORE_SNAPSHOT_TTL_MS) {
+    return configCacheData;
+  }
+  const cfg = await getConfig();
+  configCacheData = cfg;
+  configCacheAt = Date.now();
+  return cfg;
 }
 
 async function getStoreSnapshotCached() {
@@ -3053,16 +3170,41 @@ async function getStoreSnapshotCached() {
     return storeSnapshotCache;
   }
   const [cfg, siteSettings, cached, dbGames, dbProducts] = await Promise.all([
-    getConfig(),
-    getSiteSettings(),
+    getConfigCached(),
+    getSiteSettingsLight(),
     getPricelistCache('prepaid'),
-    listGames(),
-    listAllProducts(),
+    listGamesLight(),
+    listAllProductsLight(),
   ]);
   storeSnapshotCache = { cfg, siteSettings, cached, dbGames, dbProducts };
   storeSnapshotAt = Date.now();
   return storeSnapshotCache;
 }
+
+app.get('/media/hero', (req, res) =>
+  serveCachedMedia(req, res, 'site:hero', () => getSiteSettingMediaRaw('hero_banner_url'))
+);
+
+app.get('/media/logo', (req, res) =>
+  serveCachedMedia(req, res, 'site:logo', () => getSiteSettingMediaRaw('logo_url'))
+);
+
+app.get('/media/promo-popup', (req, res) =>
+  serveCachedMedia(req, res, 'config:promo-popup', async () => {
+    const cfg = await getConfigCached();
+    return cfg.promoPopup?.imageUrl || '';
+  })
+);
+
+app.get('/media/game/:gameId', (req, res) => {
+  const gameId = String(req.params.gameId || '').trim();
+  return serveCachedMedia(req, res, `game:${gameId}`, () => getGameThumbnailRaw(gameId));
+});
+
+app.get('/media/product/:sku', (req, res) => {
+  const sku = String(req.params.sku || '').trim();
+  return serveCachedMedia(req, res, `product:${sku}`, () => getProductImageRaw(sku));
+});
 
 app.get('/api/bootstrap', async (req, res) => {
   try {
@@ -4438,6 +4580,122 @@ async function queryShopeePayDetector({ invoiceId, amount, createdAt }) {
   }
   return { configured: true, paid: Boolean(up.ok && data?.paid === true) };
 }
+
+app.get('/api/admin/shopeepay/status', requireAdminToken, async (req, res) => {
+  const detectorUrl = String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim().replace(/\/$/, '');
+  const detectorKey = String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim();
+  if (!detectorUrl || !detectorKey) {
+    return res.json({ ok: true, configured: false });
+  }
+  const verify = String(req.query.verify || '') === '1';
+  try {
+    let up = await fetch(`${detectorUrl}/${verify ? 'verify-session' : 'health'}`, {
+      headers: { 'X-Api-Key': detectorKey },
+      signal: AbortSignal.timeout(verify ? 12000 : 8000),
+    });
+    let supportsRemoteUpdateFallback = false;
+    if (verify && up.status === 404) {
+      supportsRemoteUpdateFallback = true;
+      up = await fetch(`${detectorUrl}/health`, {
+        headers: { 'X-Api-Key': detectorKey },
+        signal: AbortSignal.timeout(8000),
+      });
+    }
+    const data = await up.json().catch(() => ({}));
+    if (!up.ok) {
+      return res.json({
+        ok: true,
+        configured: true,
+        reachable: false,
+        error: data?.message || data?.error || `HTTP ${up.status}`,
+      });
+    }
+    return res.json({
+      ok: true,
+      configured: true,
+      reachable: true,
+      supportsRemoteUpdate: !supportsRemoteUpdateFallback && Boolean(data.supportsRemoteUpdate),
+      health: data,
+    });
+  } catch (err) {
+    return res.json({
+      ok: true,
+      configured: true,
+      reachable: false,
+      error: err.message,
+    });
+  }
+});
+
+app.post('/api/admin/shopeepay/token', requireAdminToken, async (req, res) => {
+  const rawToken = String(req.body?.token || '')
+    .trim()
+    .replace(/^x-merchant-token\s*:\s*/i, '')
+    .trim();
+  if (!rawToken || rawToken.length < 10 || /[\r\n]/.test(rawToken)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Token ShopeePay tidak valid atau terlalu pendek.',
+    });
+  }
+  const detectorUrl = String(process.env.SHOPEEPAY_DETECTOR_URL || '').trim().replace(/\/$/, '');
+  const detectorKey = String(process.env.SHOPEEPAY_DETECTOR_API_KEY || '').trim();
+  if (!detectorUrl || !detectorKey) {
+    return res.status(400).json({
+      ok: false,
+      error: 'SHOPEEPAY_DETECTOR_URL dan SHOPEEPAY_DETECTOR_API_KEY belum dikonfigurasi di environment website.',
+    });
+  }
+
+  try {
+    const up = await fetch(`${detectorUrl}/update-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Api-Key': detectorKey,
+      },
+      body: JSON.stringify({ token: rawToken }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (up.status === 404) {
+      return res.status(501).json({
+        ok: false,
+        needsVpsUpdate: true,
+        error: 'Service shopeepay-detector di VPS masih versi lama (belum mendukung update token jarak jauh). Perbarui file /opt/shopeepay-detector/server.js di VPS 1 kali saja.',
+      });
+    }
+    const data = await up.json().catch(() => ({}));
+    if (!up.ok || !data?.success) {
+      return res.status(up.status >= 400 ? up.status : 400).json({
+        ok: false,
+        error: data?.message || data?.error || 'Gagal memperbarui token ShopeePay.',
+      });
+    }
+
+    await createAuditLog({
+      actorRole: 'ADMIN',
+      actorName: req.adminUser || 'admin',
+      action: 'SHOPEEPAY_TOKEN_UPDATED',
+      targetType: 'INTEGRATION',
+      targetId: 'shopeepay',
+      newValue: {
+        recentTransactions: data.recentTransactions ?? null,
+        updatedAt: data.tokenUpdatedAt || new Date().toISOString(),
+      },
+    }).catch(() => {});
+
+    await sendTelegramAlert(
+      `🔑 <b>TOKEN SHOPEEPAY DIPERBARUI</b>\nDiperbarui oleh Admin: <code>${req.adminUser || 'admin'}</code>\nStatus sesi: <b>Aktif</b> (Transaksi 7 hari: ${data.recentTransactions ?? 0})`
+    ).catch(() => {});
+
+    return res.json({ ok: true, ...data });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error: `Gagal menghubungi shopeepay-detector di VPS: ${err.message}`,
+    });
+  }
+});
 
 app.post('/api/orders/:refId/check-qris', async (req, res) => {
   try {
