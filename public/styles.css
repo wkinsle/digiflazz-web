@@ -977,13 +977,16 @@ code, pre {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: 18px;
+  row-gap: 24px;
+  padding-top: 10px;
 }
 
 .game-card {
+  position: relative;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
-  overflow: hidden;
+  overflow: visible;
   cursor: pointer;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.28s ease;
   display: flex;
@@ -992,6 +995,7 @@ code, pre {
 }
 
 .game-card:hover {
+  z-index: 6;
   transform: translateY(-6px) scale(1.03) rotate(-1.2deg);
   border-color: rgba(20, 184, 166, 0.9);
   box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.5), 0 18px 36px rgba(16, 185, 129, 0.22);
@@ -1023,6 +1027,7 @@ code, pre {
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  border-radius: 15px 15px 0 0;
 }
 
 .game-banner-img {
@@ -1306,12 +1311,15 @@ input:focus, select:focus {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
   gap: 10px;
+  row-gap: 18px;
   max-height: 560px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding: 14px 6px 8px 6px;
 }
 
 .product-card {
+  position: relative;
+  overflow: visible;
   background: var(--bg-soft);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1324,6 +1332,7 @@ input:focus, select:focus {
 }
 
 .product-card:hover:not(.disabled) {
+  z-index: 6;
   border-color: rgba(20, 184, 166, 0.65);
   transform: translateY(-2px);
 }
@@ -3000,20 +3009,38 @@ body.light-theme .margin-bar {
 }
 
 /* === Ochistore-inspired UI/UX Polish & Animations === */
-@keyframes ambientFall {
+@keyframes snowDrop {
   0% {
-    transform: translate3d(0, -10vh, 0) scale(0.9);
+    transform: translate3d(0, -10vh, 0);
     opacity: 0;
   }
-  12% {
-    opacity: 0.55;
+  8% {
+    opacity: 1;
   }
-  88% {
-    opacity: 0.45;
+  90% {
+    opacity: 1;
   }
   100% {
-    transform: translate3d(24px, 108vh, 0) scale(1.1);
+    transform: translate3d(0, 108vh, 0);
     opacity: 0;
+  }
+}
+
+@keyframes snowSway {
+  0% {
+    transform: translate3d(calc(var(--sway, 28px) * -0.5), 0, 0);
+  }
+  100% {
+    transform: translate3d(calc(var(--sway, 28px) * 0.5), 0, 0);
+  }
+}
+
+@keyframes snowSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
   }
 }
 
@@ -3052,25 +3079,47 @@ body.light-theme .margin-bar {
   }
 }
 
-.ambient-particles {
+#ambient-particles.ambient-particles {
   position: fixed;
   inset: 0;
   pointer-events: none;
   overflow: hidden;
-  z-index: 0;
+  z-index: 25;
 }
 
-.ambient-dot {
+.snowflake-fall {
   position: absolute;
-  top: -12px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(167, 243, 208, 0.85) 0%, rgba(20, 184, 166, 0.15) 70%, transparent 100%);
-  animation: ambientFall linear infinite;
+  top: -36px;
+  animation: snowDrop 12s linear infinite;
   will-change: transform, opacity;
 }
 
-body.light-theme .ambient-particles {
-  display: none;
+.snowflake-sway {
+  animation: snowSway 4.5s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.snowflake-glyph {
+  display: block;
+  color: #f0f9ff;
+  filter: drop-shadow(0 0 6px rgba(186, 230, 253, 0.85)) drop-shadow(0 0 2px rgba(255, 255, 255, 0.9));
+  animation: snowSpin 8s linear infinite;
+  will-change: transform;
+}
+
+.snowflake-glyph svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.snowflake-glyph.depth-far {
+  filter: blur(0.6px) drop-shadow(0 0 3px rgba(186, 230, 253, 0.55));
+}
+
+body.light-theme .snowflake-glyph {
+  color: #38bdf8;
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.45));
 }
 
 .site-header,
@@ -3108,6 +3157,8 @@ body.light-theme .ambient-particles {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+  row-gap: 18px;
+  padding-top: 10px;
 }
 
 .popular-card {
@@ -3117,12 +3168,21 @@ body.light-theme .ambient-particles {
   gap: 12px;
   padding: 10px 12px;
   border-radius: 14px;
-  overflow: hidden;
+  overflow: visible;
   cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(15, 23, 42, 0.85);
   transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
   animation: cardReveal 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.popular-card-bg-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .popular-card-bg {
@@ -3137,6 +3197,7 @@ body.light-theme .ambient-particles {
 }
 
 .popular-card:hover {
+  z-index: 6;
   transform: translateY(-3px) scale(1.015);
   border-color: rgba(20, 184, 166, 0.85);
   box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.45), 0 12px 26px rgba(16, 185, 129, 0.2);
@@ -3316,6 +3377,8 @@ body.light-theme .popular-card-info small {
   .popular-games-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+    row-gap: 14px;
+    padding-top: 8px;
   }
   .popular-card {
     padding: 8px 9px;
@@ -3354,6 +3417,8 @@ body.light-theme .popular-card-info small {
   .games-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     gap: 9px !important;
+    row-gap: 15px !important;
+    padding-top: 8px;
   }
   .game-card {
     border-radius: 12px;
@@ -3361,6 +3426,7 @@ body.light-theme .popular-card-info small {
   .game-card-banner {
     height: 98px !important;
     padding: 6px !important;
+    border-radius: 11px 11px 0 0;
   }
   .game-card-body {
     padding: 8px 9px !important;
@@ -3398,8 +3464,13 @@ body.light-theme .popular-card-info small {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  #ambient-particles {
+    display: none;
+  }
   .ambient-particles,
-  .ambient-dot,
+  .snowflake-fall,
+  .snowflake-sway,
+  .snowflake-glyph,
   .game-card,
   .popular-card,
   .flash-sale-wrap,
@@ -4098,42 +4169,6 @@ body.light-theme .flash-stock-bar {
   }
 }
 
-.ambient-particles {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-  z-index: 0;
-}
-
-.ambient-particles span {
-  position: absolute;
-  top: -20px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: rgba(45, 212, 191, 0.55);
-  box-shadow: 0 0 8px rgba(20, 184, 166, 0.7);
-  animation: tomskySnowfall 14s linear infinite;
-}
-
-.ambient-particles span:nth-child(1) { left: 6%; animation-duration: 12s; animation-delay: 0s; }
-.ambient-particles span:nth-child(2) { left: 14%; animation-duration: 16s; animation-delay: 2s; width: 3px; height: 3px; }
-.ambient-particles span:nth-child(3) { left: 23%; animation-duration: 11s; animation-delay: 4s; }
-.ambient-particles span:nth-child(4) { left: 32%; animation-duration: 15s; animation-delay: 1s; width: 5px; height: 5px; }
-.ambient-particles span:nth-child(5) { left: 41%; animation-duration: 13s; animation-delay: 5s; }
-.ambient-particles span:nth-child(6) { left: 50%; animation-duration: 17s; animation-delay: 3s; width: 3px; height: 3px; }
-.ambient-particles span:nth-child(7) { left: 60%; animation-duration: 12s; animation-delay: 6s; }
-.ambient-particles span:nth-child(8) { left: 69%; animation-duration: 14s; animation-delay: 2.5s; width: 5px; height: 5px; }
-.ambient-particles span:nth-child(9) { left: 77%; animation-duration: 16s; animation-delay: 0.8s; }
-.ambient-particles span:nth-child(10) { left: 85%; animation-duration: 11.5s; animation-delay: 4.5s; width: 3px; height: 3px; }
-.ambient-particles span:nth-child(11) { left: 92%; animation-duration: 15.5s; animation-delay: 1.5s; }
-.ambient-particles span:nth-child(12) { left: 97%; animation-duration: 13.5s; animation-delay: 7s; }
-
-body.light-theme .ambient-particles {
-  display: none;
-}
-
 .flash-bolt {
   display: inline-block;
   animation: flashBoltPulse 1.6s ease-in-out infinite;
@@ -4576,5 +4611,231 @@ body.light-theme .ambient-particles {
 
   .promo-popup-dont-show-check {
     min-height: 44px;
+  }
+}
+
+/* ===== Figma Reusable Components: Natal / Salju Interaktif ===== */
+.snow-cap {
+  position: absolute;
+  top: -13px;
+  left: -5px;
+  right: -5px;
+  height: 25px;
+  pointer-events: none;
+  z-index: 5;
+  filter: drop-shadow(0 3px 6px rgba(56, 189, 248, 0.28));
+}
+
+.snow-clump {
+  position: absolute;
+  top: 0;
+  height: 21px;
+  transition: none;
+  will-change: transform, opacity;
+}
+
+.snow-clump .snow-es,
+.snow-clump .snow-white {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.snow-clump .snow-flake {
+  position: absolute;
+  display: block;
+  transition: none;
+  will-change: transform;
+}
+
+.snow-clump .snow-flake-1 {
+  width: 7px;
+  height: 7px;
+  left: 30%;
+  top: 10px;
+  filter: drop-shadow(0 0 4px rgba(186, 230, 253, 0.9));
+}
+
+.snow-clump .snow-flake-2 {
+  width: 5.5px;
+  height: 5.5px;
+  left: 68%;
+  top: 13px;
+  filter: drop-shadow(0 0 3px rgba(125, 211, 252, 0.85));
+}
+
+/* Per-clump vertical profile offsets matching Figma geometry */
+.snow-clump-1 .snow-es,
+.snow-clump-6 .snow-es { top: 3.68px; }
+.snow-clump-1 .snow-white,
+.snow-clump-6 .snow-white { top: 1.68px; }
+
+.snow-clump-2 .snow-es { top: 7.44px; }
+.snow-clump-2 .snow-white { top: 5.44px; }
+
+.snow-clump-3 .snow-es { top: 4.64px; }
+.snow-clump-3 .snow-white { top: 2.64px; }
+
+.snow-clump-4 .snow-es { top: 6.53px; }
+.snow-clump-4 .snow-white { top: 4.53px; }
+
+.snow-clump-5 .snow-es { top: 5.59px; }
+.snow-clump-5 .snow-white { top: 3.59px; }
+
+/* Card/PopularGame — 6 clumps */
+.snow-cap-pop .snow-clump-1 { left: 0%; width: 17.7%; }
+.snow-cap-pop .snow-clump-2 { left: 16.67%; width: 17.7%; }
+.snow-cap-pop .snow-clump-3 { left: 33.33%; width: 17.7%; }
+.snow-cap-pop .snow-clump-4 { left: 50%; width: 17.7%; }
+.snow-cap-pop .snow-clump-5 { left: 66.67%; width: 17.7%; }
+.snow-cap-pop .snow-clump-6 { left: 83.33%; width: 16.67%; }
+
+/* Card/GameCatalog — 5 clumps */
+.snow-cap-cat .snow-clump-1 { left: 0%; width: 21.4%; }
+.snow-cap-cat .snow-clump-2 { left: 20%; width: 21.4%; }
+.snow-cap-cat .snow-clump-3 { left: 40%; width: 21.4%; }
+.snow-cap-cat .snow-clump-4 { left: 60%; width: 21.4%; }
+.snow-cap-cat .snow-clump-5 { left: 80%; width: 20%; }
+
+/* Card/NominalItem — 4 clumps */
+.snow-cap-nom .snow-clump-1 { left: 0%; width: 26.8%; }
+.snow-cap-nom .snow-clump-2 { left: 25%; width: 26.8%; }
+.snow-cap-nom .snow-clump-3 { left: 50%; width: 26.8%; }
+.snow-cap-nom .snow-clump-4 { left: 75%; width: 25%; }
+
+/* Hover snowfall — crisp cascade, instant reset on mouse leave */
+.popular-card:hover .snow-clump,
+.game-card:hover .snow-clump,
+.product-card:hover:not(.disabled) .snow-clump {
+  transition: transform 0.82s cubic-bezier(0.32, 0, 0.67, 0), opacity 0.82s cubic-bezier(0.32, 0, 0.67, 0);
+  opacity: 0;
+}
+
+.popular-card:hover .snow-clump .snow-flake,
+.game-card:hover .snow-clump .snow-flake,
+.product-card:hover:not(.disabled) .snow-clump .snow-flake {
+  transition: transform 0.82s cubic-bezier(0.32, 0, 0.67, 0);
+}
+
+.popular-card:hover .snow-clump .snow-flake-1,
+.game-card:hover .snow-clump .snow-flake-1,
+.product-card:hover:not(.disabled) .snow-clump .snow-flake-1 {
+  transform: translate(18px, 64px) scale(1.25);
+}
+
+.popular-card:hover .snow-clump .snow-flake-2,
+.game-card:hover .snow-clump .snow-flake-2,
+.product-card:hover:not(.disabled) .snow-clump .snow-flake-2 {
+  transform: translate(-16px, 78px) scale(1.2);
+}
+
+.popular-card:hover .snow-cap-pop .snow-clump-1 { transform: translate(-10px, 48px) rotate(13deg); }
+.popular-card:hover .snow-cap-pop .snow-clump-2 { transform: translate(7px, 41px) rotate(-18deg); }
+.popular-card:hover .snow-cap-pop .snow-clump-3 { transform: translate(-12px, 76px) rotate(10deg); }
+.popular-card:hover .snow-cap-pop .snow-clump-4 { transform: translate(11px, 42px) rotate(-11deg); }
+.popular-card:hover .snow-cap-pop .snow-clump-5 { transform: translate(-18px, 69px) rotate(14deg); }
+.popular-card:hover .snow-cap-pop .snow-clump-6 { transform: translate(15px, 31px) rotate(-15deg); }
+
+.game-card:hover .snow-cap-cat .snow-clump-1 { transform: translate(-10px, 113px) rotate(13deg); }
+.game-card:hover .snow-cap-cat .snow-clump-2 { transform: translate(7px, 133px) rotate(-18deg); }
+.game-card:hover .snow-cap-cat .snow-clump-3 { transform: translate(-13px, 191px) rotate(10deg); }
+.game-card:hover .snow-cap-cat .snow-clump-4 { transform: translate(11px, 121px) rotate(-11deg); }
+.game-card:hover .snow-cap-cat .snow-clump-5 { transform: translate(-18px, 172px) rotate(14deg); }
+
+.product-card:hover:not(.disabled) .snow-cap-nom .snow-clump-1 { transform: translate(-10px, 55px) rotate(13deg); }
+.product-card:hover:not(.disabled) .snow-cap-nom .snow-clump-2 { transform: translate(7px, 53px) rotate(-18deg); }
+.product-card:hover:not(.disabled) .snow-cap-nom .snow-clump-3 { transform: translate(-13px, 88px) rotate(10deg); }
+.product-card:hover:not(.disabled) .snow-cap-nom .snow-clump-4 { transform: translate(11px, 52px) rotate(-11deg); }
+
+/* Field/Input — Hamparan salju tergeser bertahap saat mengetik (0.18s ease-out) */
+.snow-input-wrap {
+  position: relative;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.snow-input-clip {
+  position: absolute;
+  top: -7px;
+  left: 0;
+  right: 0;
+  height: 14px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+  border-radius: 6px 6px 0 0;
+}
+
+.snow-input-wrap > input[hidden] + .snow-input-clip {
+  display: none;
+}
+
+.snow-input-strip {
+  display: block;
+  width: 100%;
+  height: 14px;
+  object-fit: fill;
+  transform: translateX(0%);
+  transition: transform 0.18s ease-out;
+  will-change: transform;
+}
+
+.snow-input-wrap[data-snow-step="1"] .snow-input-strip { transform: translateX(18%); }
+.snow-input-wrap[data-snow-step="2"] .snow-input-strip { transform: translateX(40%); }
+.snow-input-wrap[data-snow-step="3"] .snow-input-strip { transform: translateX(67%); }
+.snow-input-wrap[data-snow-step="4"] .snow-input-strip { transform: translateX(102%); }
+
+@media (max-width: 600px) {
+  .snow-cap {
+    top: -8px;
+    left: -3px;
+    right: -3px;
+    height: 16px;
+  }
+  .snow-clump {
+    height: 14px;
+  }
+  .snow-clump-1 .snow-es,
+  .snow-clump-6 .snow-es { top: 2.4px; }
+  .snow-clump-1 .snow-white,
+  .snow-clump-6 .snow-white { top: 1.1px; }
+  .snow-clump-2 .snow-es { top: 4.8px; }
+  .snow-clump-2 .snow-white { top: 3.5px; }
+  .snow-clump-3 .snow-es { top: 3px; }
+  .snow-clump-3 .snow-white { top: 1.7px; }
+  .snow-clump-4 .snow-es { top: 4.2px; }
+  .snow-clump-4 .snow-white { top: 2.9px; }
+  .snow-clump-5 .snow-es { top: 3.6px; }
+  .snow-clump-5 .snow-white { top: 2.3px; }
+  .snow-clump .snow-flake-1 {
+    width: 3px;
+    height: 3px;
+    top: 7px;
+  }
+  .snow-clump .snow-flake-2 {
+    width: 2.5px;
+    height: 2.5px;
+    top: 9px;
+  }
+}
+
+@media (hover: none), (prefers-reduced-motion: reduce) {
+  .popular-card:hover .snow-clump,
+  .game-card:hover .snow-clump,
+  .product-card:hover:not(.disabled) .snow-clump {
+    transform: none !important;
+    opacity: 1 !important;
+    transition: none !important;
+  }
+  .popular-card:hover .snow-clump .snow-flake,
+  .game-card:hover .snow-clump .snow-flake,
+  .product-card:hover:not(.disabled) .snow-clump .snow-flake {
+    transform: none !important;
+    transition: none !important;
+  }
+  .snow-input-strip {
+    transition: none !important;
   }
 }

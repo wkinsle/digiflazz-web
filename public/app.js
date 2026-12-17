@@ -977,6 +977,44 @@ function getEffectivePopularGames(activeGames) {
   return picked.slice(0, 6);
 }
 
+function renderSnowCap(variant) {
+  const counts = { pop: 6, cat: 5, nom: 4 };
+  const total = counts[variant] || 0;
+  if (!total) return '';
+  let clumps = '';
+  for (let i = 1; i <= total; i += 1) {
+    clumps +=
+      `<div class="snow-clump snow-clump-${i}">` +
+      `<img class="snow-es" src="/images/snow/${variant}-es-${i}.svg" alt="" />` +
+      `<img class="snow-white" src="/images/snow/${variant}-salju-${i}.svg" alt="" />` +
+      `<img class="snow-flake snow-flake-1" src="/images/snow/serpihan-1.svg" alt="" />` +
+      `<img class="snow-flake snow-flake-2" src="/images/snow/serpihan-2.svg" alt="" />` +
+      `</div>`;
+  }
+  return `<div class="snow-cap snow-cap-${variant}" aria-hidden="true">${clumps}</div>`;
+}
+
+function updateSnowInputStep(inputEl) {
+  const wrap = inputEl?.closest?.('.snow-input-wrap');
+  if (!wrap) return;
+  const len = String(inputEl.value || '').trim().length;
+  const step = len >= 4 ? 4 : len;
+  wrap.setAttribute('data-snow-step', String(step));
+}
+
+function syncSnowInputs() {
+  document.querySelectorAll('.snow-input-wrap input').forEach(updateSnowInputStep);
+}
+
+function initSnowInputs() {
+  document.querySelectorAll('.snow-input-wrap input').forEach((inputEl) => {
+    ['input', 'change', 'focus', 'blur'].forEach((evt) => {
+      inputEl.addEventListener(evt, () => updateSnowInputStep(inputEl));
+    });
+    updateSnowInputStep(inputEl);
+  });
+}
+
 function renderPopularGamesStrip() {
   const sec = $('#popular-section');
   const grid = $('#popular-games-grid');
@@ -997,13 +1035,14 @@ function renderPopularGamesStrip() {
       const thumb = g.thumbnail || `/images/games/${g.id}.jpg`;
       return `
         <article class="popular-card" data-game-id="${escapeHtml(g.id)}" style="animation-delay:${idx * 55}ms;">
-          <div class="popular-card-bg" style="background-image:url('${escapeHtml(thumb)}');"></div>
+          <div class="popular-card-bg-clip"><div class="popular-card-bg" style="background-image:url('${escapeHtml(thumb)}');"></div></div>
           <img class="popular-card-thumb" src="${escapeHtml(thumb)}" alt="${escapeHtml(g.name)}" onerror="this.src='/images/logo.png'" />
           <div class="popular-card-info">
             <h4>${escapeHtml(g.shortName || g.name)}</h4>
             <small>${escapeHtml(g.publisher || g.category || 'Instan')}</small>
           </div>
           <span class="popular-card-badge">${escapeHtml(g.badge || 'Populer')}</span>
+          ${renderSnowCap('pop')}
         </article>
       `;
     })
@@ -1101,6 +1140,7 @@ function renderGamesGrid() {
             <div class="game-card-cta">${ctaLabel}</div>
           </div>
         </div>
+        ${renderSnowCap('cat')}
       </article>
     `;
     })
@@ -1242,7 +1282,7 @@ function applyOrderInputConfig(game, product = null, { preserveValues = false } 
   if (extraField && extraInput) {
     extraField.hidden = !eff.needsExtra;
     if (!preserveValues) extraInput.value = '';
-    extraInput.required = eff.needsExtra;
+    extraInput.required = false;
     if (extraLabel && eff.extraLabel) extraLabel.textContent = eff.extraLabel;
     extraInput.placeholder = eff.extraPlaceholder;
   }
@@ -1281,6 +1321,7 @@ function applyOrderInputConfig(game, product = null, { preserveValues = false } 
     $('#check-id-result').hidden = true;
     if (!eff.checkSku) state.verifiedNickname = null;
   }
+  syncSnowInputs();
 }
 
 function openGameOrder(gameId, updateUrl = true) {
@@ -1393,6 +1434,7 @@ function renderOrderProducts() {
           ${formatRp(p.sell_price)}
           ${p.isAdminCostPrice ? '<span class="admin-cost-pill">Modal</span>' : ''}
         </div>
+        ${renderSnowCap('nom')}
       </div>
     `;
   };
@@ -1577,15 +1619,14 @@ function updateCheckoutSummary() {
     : 'Rp 0';
 
   const passVal = $('#order-login-password')?.value || '';
-  const extraVal = $('#order-extra-input')?.value.trim() || '';
-  const isViaLogin = Boolean(g && (g.needsPassword || g.inputMode === 'via_login'));
+  const eff = g ? resolveEffectiveOrderInput(g, state.selectedProduct) : null;
   const canOrder = Boolean(
     g &&
+      eff &&
       state.selectedProduct &&
       userId &&
-      (!g.needsServer || zoneId) &&
-      (!isViaLogin || passVal) &&
-      (!g.needsExtra || extraVal)
+      (!eff.needsServer || zoneId) &&
+      (!eff.isViaLogin || passVal)
   );
   $('#btn-submit-order').disabled = !canOrder;
   updatePaymentTriggerUI();
@@ -4723,20 +4764,55 @@ function applyLanguage(lang) {
 
 // --- Event Listeners ---
 document.addEventListener('DOMContentLoaded', () => {
-  // Populate ambient particles (ochistore-style subtle snowfall/glow)
+  // Populate full-screen crystalline SVG snowfall
   const particleHost = $('#ambient-particles');
   if (particleHost && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    const dots = [];
-    for (let i = 0; i < 18; i++) {
-      const left = ((i * 37) % 98) + 1;
-      const size = (i % 3) * 1.5 + 2.5;
-      const dur = 8 + (i % 6) * 2.2;
-      const delay = -((i * 1.3) % 12);
-      dots.push(
-        `<span class="ambient-dot" style="left:${left}%;width:${size}px;height:${size}px;animation-duration:${dur}s;animation-delay:${delay}s;"></span>`
+    const flakeSvgs = [
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M20.66 7L3.34 17"/><path d="M9.5 4.5L12 7l2.5-2.5M9.5 19.5L12 17l2.5 2.5M4.5 10.6L7.7 9.5 6.6 6.3M19.5 13.4L16.3 14.5l1.1 3.2M6.6 17.7L7.7 14.5 4.5 13.4M17.4 6.3L16.3 9.5l3.2 1.1"/><path d="M12 9.2l2.4 1.4v2.8L12 14.8l-2.4-1.4v-2.8z"/></svg>`,
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><path d="M12 1.5v8.3M12 14.2v8.3M2.9 6.75l7.2 4.15M13.9 13.1l7.2 4.15M21.1 6.75l-7.2 4.15M10.1 13.1l-7.2 4.15M10 3.8L12 6l2-2.2M10 20.2L12 18l2 2.2M3.9 9.6L6.8 9 6.3 6M20.1 14.4L17.2 15l.5 3M6.3 18l.5-3-2.9-.6M17.7 6l-.5 3 2.9.6"/></svg>`,
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M20.66 7L3.34 17"/><path d="M10.2 4.2L12 6l1.8-1.8M10.2 7.2L12 9l1.8-1.8M10.2 19.8L12 18l1.8 1.8M10.2 16.8L12 15l1.8 1.8M4.3 9.8L6.8 9l-.6-2.5M6.9 11.3L9.4 10.5l-.6-2.5M19.7 14.2L17.2 15l.6 2.5M17.1 12.7L14.6 13.5l.6 2.5M6.2 17.5L6.8 15l-2.5-.8M8.8 16L9.4 13.5l-2.5-.8M17.8 6.5L17.2 9l2.5.8M15.2 8l-.6 2.5 2.5.8"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>`,
+    ];
+    const isMobileViewport = window.innerWidth <= 600;
+    const totalFlakes = isMobileViewport ? 20 : 36;
+    const flakes = [];
+    for (let i = 0; i < totalFlakes; i += 1) {
+      const left = ((i * 29 + (i % 5) * 7) % 97) + 1.5;
+      let size;
+      let opacity;
+      let depthClass;
+      let dur;
+      if (i % 4 === 0) {
+        depthClass = 'depth-near';
+        size = 22 + (i % 5) * 2;
+        opacity = (0.85 + (i % 3) * 0.05).toFixed(2);
+        dur = (9 + (i % 4) * 1.4).toFixed(1);
+      } else if (i % 3 === 0) {
+        depthClass = 'depth-far';
+        size = 10 + (i % 3) * 2;
+        opacity = (0.42 + (i % 4) * 0.04).toFixed(2);
+        dur = (14.5 + (i % 5) * 1.1).toFixed(1);
+      } else {
+        depthClass = 'depth-mid';
+        size = 15 + (i % 4) * 2;
+        opacity = (0.65 + (i % 4) * 0.04).toFixed(2);
+        dur = (11.5 + (i % 5) * 1.3).toFixed(1);
+      }
+      const delay = (-((i * 1.45) % Number(dur))).toFixed(2);
+      const sway = 18 + ((i * 11) % 29);
+      const swayDur = (3.5 + (i % 4) * 0.9).toFixed(1);
+      const swayDelay = (-((i * 0.7) % 3.5)).toFixed(2);
+      const spinDur = (6 + (i % 5) * 1.8).toFixed(1);
+      const spinDir = i % 2 === 0 ? 'normal' : 'reverse';
+      const svgMarkup = flakeSvgs[i % flakeSvgs.length];
+      flakes.push(
+        `<div class="snowflake-fall" style="left:${left}%;animation-duration:${dur}s;animation-delay:${delay}s;">` +
+          `<div class="snowflake-sway" style="animation-duration:${swayDur}s;animation-delay:${swayDelay}s;--sway:${sway}px;">` +
+            `<span class="snowflake-spin snowflake-glyph ${depthClass}" style="width:${size}px;height:${size}px;opacity:${opacity};animation-duration:${spinDur}s;animation-direction:${spinDir};">${svgMarkup}</span>` +
+          `</div>` +
+        `</div>`
       );
     }
-    particleHost.innerHTML = dots.join('');
+    particleHost.innerHTML = flakes.join('');
   }
 
   // Ctrl+K / Cmd+K quick focus to game search
@@ -5027,6 +5103,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if ($('#order-extra-input')) {
     $('#order-extra-input').addEventListener('input', updateCheckoutSummary);
   }
+  initSnowInputs();
   $('#order-zone-select').addEventListener('change', updateCheckoutSummary);
   $('#order-dropdown1-select')?.addEventListener('change', updateCheckoutSummary);
   $('#order-dropdown2-select')?.addEventListener('change', updateCheckoutSummary);

@@ -4047,14 +4047,6 @@ app.post('/api/transaction', async (req, res) => {
     const extraParts = [dd1, dd2, extraInputRaw].filter(Boolean);
     const extraInput = extraParts.join(' | ');
     const effectiveExtraLabel = prodDdCfg.extraLabel || game?.extraLabel || '';
-    const effectiveNeedsExtra =
-      Boolean(prodDdCfg.extraLabel) || Boolean(game?.needsExtra && game?.extraLabel);
-    if (effectiveNeedsExtra && !extraInput) {
-      return res.status(400).json({
-        ok: false,
-        error: `${effectiveExtraLabel || 'Info Tambahan'} wajib diisi.`,
-      });
-    }
 
     const effectiveNeedsServer = isViaLogin
       ? false

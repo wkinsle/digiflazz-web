@@ -9,17 +9,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="icon" type="image/png" href="/images/logo.png" />
-  <link rel="stylesheet" href="/styles.css?v=1.8.2" />
+  <link rel="stylesheet" href="/styles.css?v=1.8.4" />
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
-  <!-- Ambient Falling Particles Layer (like ochistore.id) -->
+  <!-- Full-screen Crystalline Snowfall Layer -->
   <div id="ambient-particles" class="ambient-particles" aria-hidden="true"></div>
-  <div class="ambient-particles" aria-hidden="true">
-    <span></span><span></span><span></span><span></span><span></span><span></span>
-    <span></span><span></span><span></span><span></span><span></span><span></span>
-  </div>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand" id="brand-home" role="button" tabindex="0">
@@ -240,11 +236,21 @@
                 <div class="id-fields-row">
                   <div class="field">
                     <label for="order-user-id" id="order-id-label">User ID</label>
-                    <input type="text" id="order-user-id" required placeholder="Masukkan ID" />
+                    <div class="snow-input-wrap" data-snow-step="0">
+                      <input type="text" id="order-user-id" required placeholder="Masukkan ID" />
+                      <div class="snow-input-clip" aria-hidden="true">
+                        <img class="snow-input-strip" src="/images/snow/input-hamparan.svg" alt="" />
+                      </div>
+                    </div>
                   </div>
                   <div class="field" id="order-server-field">
                     <label for="order-zone-id" id="order-server-label">Zone / Server ID</label>
-                    <input type="text" id="order-zone-id" placeholder="Server ID" />
+                    <div class="snow-input-wrap" data-snow-step="0">
+                      <input type="text" id="order-zone-id" placeholder="Server ID" />
+                      <div class="snow-input-clip" aria-hidden="true">
+                        <img class="snow-input-strip" src="/images/snow/input-hamparan.svg" alt="" />
+                      </div>
+                    </div>
                     <select id="order-zone-select" hidden></select>
                   </div>
                   <div class="field" id="order-password-field" hidden>
@@ -254,7 +260,12 @@
                   </div>
                   <div class="field" id="order-extra-field" hidden>
                     <label for="order-extra-input" id="order-extra-label">Info Tambahan</label>
-                    <input type="text" id="order-extra-input" placeholder="Masukkan info tambahan" />
+                    <div class="snow-input-wrap" data-snow-step="0">
+                      <input type="text" id="order-extra-input" placeholder="Masukkan info tambahan" />
+                      <div class="snow-input-clip" aria-hidden="true">
+                        <img class="snow-input-strip" src="/images/snow/input-hamparan.svg" alt="" />
+                      </div>
+                    </div>
                   </div>
                   <div class="field" id="order-dropdown1-field" hidden>
                     <div class="dd-label-row">
@@ -2484,6 +2495,6 @@
     <span>💬 CHAT CS</span>
   </a>
 
-  <script src="/app.js?v=1.8.6"></script>
+  <script src="/app.js?v=1.8.9"></script>
 </body>
 </html>
