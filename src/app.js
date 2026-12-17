@@ -1949,6 +1949,14 @@ function normalizeDropdownConfig(raw = {}) {
           .split(/\r?\n/)
           .map((x) => x.trim())
           .filter(Boolean);
+  const rawMode = String(raw?.validationMode || 'inherit').trim().toLowerCase();
+  const validationMode = ['inherit', 'digiflazz', 'nondigiflazz', 'via_login'].includes(rawMode)
+    ? rawMode
+    : 'inherit';
+  const rawFmt = String(raw?.customerNoFormat || '').trim().toLowerCase();
+  const customerNoFormat = ['concat', 'id_only', 'dot', 'pipe'].includes(rawFmt) ? rawFmt : '';
+  const needsServer =
+    raw?.needsServer === true ? true : raw?.needsServer === false ? false : null;
   return {
     groupName: String(raw?.groupName || '').trim(),
     label1: String(raw?.label1 || '').trim(),
@@ -1957,7 +1965,34 @@ function normalizeDropdownConfig(raw = {}) {
     options2: toArr(raw?.options2),
     akun: String(raw?.akun || '').trim(),
     diamond: Math.max(0, Math.round(Number(raw?.diamond || 0))),
+    validationMode,
+    checkSku: String(raw?.checkSku || '').trim(),
+    customerNoFormat,
+    needsServer,
+    idLabel: String(raw?.idLabel || '').trim(),
+    serverLabel: String(raw?.serverLabel || '').trim(),
+    extraLabel: String(raw?.extraLabel || '').trim(),
+    helperText: String(raw?.helperText || '').trim(),
   };
+}
+
+function hasDropdownOrFormConfig(dd) {
+  if (!dd || typeof dd !== 'object') return false;
+  return Boolean(
+    (Array.isArray(dd.options1) && dd.options1.length > 0) ||
+    (Array.isArray(dd.options2) && dd.options2.length > 0) ||
+    dd.akun ||
+    Number(dd.diamond || 0) > 0 ||
+    dd.groupName ||
+    (dd.validationMode && dd.validationMode !== 'inherit') ||
+    dd.checkSku ||
+    dd.customerNoFormat ||
+    dd.needsServer !== null ||
+    dd.idLabel ||
+    dd.serverLabel ||
+    dd.extraLabel ||
+    dd.helperText
+  );
 }
 
 // --- Admin: Koneksi & Sync Produk OchiStore (Roblox Username, dll) ---
@@ -2258,7 +2293,7 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
     });
     if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
       const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0 || dd.groupName) {
+      if (hasDropdownOrFormConfig(dd)) {
         const cfg = await getConfig();
         const nextDd = { ...(cfg.productDropdowns || {}), [created.sku_code]: dd };
         await saveConfig({ productDropdowns: nextDd });
@@ -2276,28 +2311,53 @@ app.post('/api/admin/products', requireAdminToken, async (req, res) => {
 
 app.patch('/api/admin/products/:id', requireAdminToken, async (req, res) => {
   try {
+    const prevProd = await prisma.product.findUnique({
+      where: { id: String(req.params.id) },
+      select: { sku_code: true },
+    });
     const updated = await updateProductById(req.params.id, req.body || {});
     if (!updated) {
       return res.status(404).json({ ok: false, error: 'Produk tidak ditemukan.' });
     }
-    if (req.body?.discount_amount !== undefined && !Number.isNaN(Number(req.body.discount_amount))) {
+    const skuChanged = Boolean(prevProd && prevProd.sku_code && prevProd.sku_code !== updated.sku_code);
+    const hasDiscountUpdate =
+      req.body?.discount_amount !== undefined && !Number.isNaN(Number(req.body.discount_amount));
+    const hasDropdownUpdate =
+      Boolean(req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object');
+
+    if (skuChanged || hasDiscountUpdate || hasDropdownUpdate) {
       const cfg = await getConfig();
-      const nextDiscounts = { ...(cfg.productDiscounts || {}) };
-      const amt = Math.max(0, Math.round(Number(req.body.discount_amount || 0)));
-      if (amt > 0) nextDiscounts[updated.sku_code] = amt;
-      else delete nextDiscounts[updated.sku_code];
-      await saveConfig({ productDiscounts: nextDiscounts });
-    }
-    if (req.body?.dropdownConfig && typeof req.body.dropdownConfig === 'object') {
-      const cfg = await getConfig();
-      const nextDd = { ...(cfg.productDropdowns || {}) };
-      const dd = normalizeDropdownConfig(req.body.dropdownConfig);
-      if (dd.options1.length > 0 || dd.options2.length > 0 || dd.akun || dd.diamond > 0 || dd.groupName) {
-        nextDd[updated.sku_code] = dd;
-      } else {
-        delete nextDd[updated.sku_code];
+      const cfgPatch = {};
+      if (skuChanged || hasDiscountUpdate) {
+        const nextDiscounts = { ...(cfg.productDiscounts || {}) };
+        if (skuChanged && nextDiscounts[prevProd.sku_code] !== undefined) {
+          nextDiscounts[updated.sku_code] = nextDiscounts[prevProd.sku_code];
+          delete nextDiscounts[prevProd.sku_code];
+        }
+        if (hasDiscountUpdate) {
+          const amt = Math.max(0, Math.round(Number(req.body.discount_amount || 0)));
+          if (amt > 0) nextDiscounts[updated.sku_code] = amt;
+          else delete nextDiscounts[updated.sku_code];
+        }
+        cfgPatch.productDiscounts = nextDiscounts;
       }
-      await saveConfig({ productDropdowns: nextDd });
+      if (skuChanged || hasDropdownUpdate) {
+        const nextDd = { ...(cfg.productDropdowns || {}) };
+        if (skuChanged && nextDd[prevProd.sku_code] !== undefined) {
+          nextDd[updated.sku_code] = nextDd[prevProd.sku_code];
+          delete nextDd[prevProd.sku_code];
+        }
+        if (hasDropdownUpdate) {
+          const dd = normalizeDropdownConfig(req.body.dropdownConfig);
+          if (hasDropdownOrFormConfig(dd)) {
+            nextDd[updated.sku_code] = dd;
+          } else {
+            delete nextDd[updated.sku_code];
+          }
+        }
+        cfgPatch.productDropdowns = nextDd;
+      }
+      await saveConfig(cfgPatch);
     }
     invalidateStoreSnapshotCache();
     return res.json({ ok: true, product: updated });
@@ -3342,10 +3402,10 @@ const statusSpamTracker = new Map();
 app.post('/api/game/check-id', async (req, res) => {
   try {
     const cfg = await getConfig();
-    const { gameId, userId, zoneId, checkSkuCode, formatOverride, testing } =
+    const { gameId, userId, zoneId, buyer_sku_code, checkSkuCode, formatOverride, testing } =
       req.body || {};
 
-    const allGames = getAllGamesMerged(await listGames());
+    const allGames = getAllGamesMerged(await listGamesLight());
     const game = allGames.find((g) => g.id === gameId);
     if (!game) {
       return res.status(400).json({
@@ -3354,17 +3414,34 @@ app.post('/api/game/check-id', async (req, res) => {
       });
     }
 
-    if (!userId || !String(userId).trim()) {
+    const prodDdCfg = buyer_sku_code
+      ? cfg.productDropdowns?.[String(buyer_sku_code).trim()] || {}
+      : {};
+    if (prodDdCfg.validationMode === 'nondigiflazz' || prodDdCfg.validationMode === 'via_login') {
       return res.status(400).json({
         ok: false,
-        error: `${game.idLabel} wajib diisi.`,
+        error: 'Produk ini menggunakan mode input manual / tanpa cek ID Digiflazz.',
       });
     }
 
-    if (game.needsServer && (!zoneId || !String(zoneId).trim())) {
+    const effectiveIdLabel = prodDdCfg.idLabel || game.idLabel || 'User ID';
+    const effectiveNeedsServer =
+      typeof prodDdCfg.needsServer === 'boolean'
+        ? prodDdCfg.needsServer
+        : Boolean(game.needsServer);
+    const effectiveServerLabel = prodDdCfg.serverLabel || game.serverLabel || 'Server / Zone ID';
+
+    if (!userId || !String(userId).trim()) {
       return res.status(400).json({
         ok: false,
-        error: `${game.serverLabel} wajib diisi untuk ${game.shortName}.`,
+        error: `${effectiveIdLabel} wajib diisi.`,
+      });
+    }
+
+    if (effectiveNeedsServer && (!zoneId || !String(zoneId).trim())) {
+      return res.status(400).json({
+        ok: false,
+        error: `${effectiveServerLabel} wajib diisi untuk ${game.shortName}.`,
       });
     }
 
@@ -3391,6 +3468,7 @@ app.post('/api/game/check-id', async (req, res) => {
     const isAdminCaller = isValidAdminRequest(req, cfg);
     const skuUsed = String(
       (isAdminCaller && checkSkuCode ? checkSkuCode : '') ||
+        (prodDdCfg.validationMode === 'digiflazz' && prodDdCfg.checkSku ? prodDdCfg.checkSku : '') ||
         savedGameCfg.sku ||
         autoSku ||
         game.defaultCheckSku ||
@@ -3406,9 +3484,10 @@ app.post('/api/game/check-id', async (req, res) => {
 
     const fmt =
       (isAdminCaller && formatOverride ? formatOverride : '') ||
+      prodDdCfg.customerNoFormat ||
       savedGameCfg.format ||
       game.customerNoFormat ||
-      'id_only';
+      (effectiveNeedsServer ? 'concat' : 'id_only');
     const customerNo = formatCustomerNo(fmt, userId, zoneId);
 
     // Cek cache database terlebih dahulu agar tidak berulang kali hit API Digiflazz
@@ -3937,9 +4016,21 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
-    const allGames = getAllGamesMerged(await listGames());
+    const skuClean = String(buyer_sku_code).trim();
+    const [cached, dbProduct, dbGamesLight] = await Promise.all([
+      getPricelistCache('prepaid'),
+      findProductBySku(skuClean),
+      listGamesLight(),
+    ]);
+    const allGames = getAllGamesMerged(dbGamesLight);
     const game = allGames.find((g) => g.id === gameId);
-    const isViaLogin = Boolean(game?.needsPassword || game?.inputMode === 'via_login');
+    const prodDdCfg = cfg.productDropdowns?.[skuClean] || {};
+    const isViaLogin =
+      prodDdCfg.validationMode === 'via_login'
+        ? true
+        : prodDdCfg.validationMode === 'digiflazz' || prodDdCfg.validationMode === 'nondigiflazz'
+          ? false
+          : Boolean(game?.needsPassword || game?.inputMode === 'via_login');
     const loginEmail = String(userId || '').trim();
     const loginPassword = String(req.body?.loginPassword || '');
 
@@ -3955,31 +4046,36 @@ app.post('/api/transaction', async (req, res) => {
     const dd2 = String(req.body?.dropdown2Value || '').trim();
     const extraParts = [dd1, dd2, extraInputRaw].filter(Boolean);
     const extraInput = extraParts.join(' | ');
-    if (game?.needsExtra && !extraInput) {
+    const effectiveExtraLabel = prodDdCfg.extraLabel || game?.extraLabel || '';
+    const effectiveNeedsExtra =
+      Boolean(prodDdCfg.extraLabel) || Boolean(game?.needsExtra && game?.extraLabel);
+    if (effectiveNeedsExtra && !extraInput) {
       return res.status(400).json({
         ok: false,
-        error: `${game.extraLabel || 'Info Tambahan'} wajib diisi.`,
+        error: `${effectiveExtraLabel || 'Info Tambahan'} wajib diisi.`,
       });
     }
 
+    const effectiveNeedsServer = isViaLogin
+      ? false
+      : typeof prodDdCfg.needsServer === 'boolean'
+        ? prodDdCfg.needsServer
+        : Boolean(game?.needsServer);
     const savedGameCfg = game ? cfg.gameCheckSkus?.[game.id] || {} : {};
     const fmt =
-      savedGameCfg.format || (game ? game.customerNoFormat : 'id_only');
+      prodDdCfg.customerNoFormat ||
+      savedGameCfg.format ||
+      (game ? game.customerNoFormat : effectiveNeedsServer ? 'concat' : 'id_only');
     const baseCustomerNo = isViaLogin
       ? maskEmailForDisplay(loginEmail)
       : customerNoOverride
         ? String(customerNoOverride).trim()
         : formatCustomerNo(fmt, userId, zoneId);
     const customerNo =
-      extraInput && (isViaLogin || game?.isManualGame)
+      extraInput && (isViaLogin || game?.isManualGame || dbProduct?.provider_type === 'MANUAL')
         ? `${baseCustomerNo} | ${extraInput}`
         : baseCustomerNo;
 
-    const skuClean = String(buyer_sku_code).trim();
-    const [cached, dbProduct] = await Promise.all([
-      getPricelistCache('prepaid'),
-      findProductBySku(skuClean),
-    ]);
     const isManualOrder = Boolean(
       isViaLogin || game?.isManualGame || dbProduct?.provider_type === 'MANUAL'
     );
@@ -3992,7 +4088,6 @@ app.post('/api/transaction', async (req, res) => {
       });
     }
 
-    const prodDdCfg = cfg.productDropdowns?.[skuClean] || {};
     const orderFormMeta = {
       isManualOrder,
       isViaLogin,
@@ -4002,11 +4097,11 @@ app.post('/api/transaction', async (req, res) => {
       dropdown1Value: dd1,
       dropdown2Label: prodDdCfg.label2 || game?.dropdown2Label || 'Opsi',
       dropdown2Value: dd2,
-      idLabel: game?.idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID'),
+      idLabel: prodDdCfg.idLabel || game?.idLabel || (isViaLogin ? 'Email / Akun Login' : 'User ID'),
       userId: isViaLogin ? maskEmailForDisplay(loginEmail) : String(userId || '').trim(),
-      serverLabel: game?.serverLabel || '',
-      zoneId: String(zoneId || '').trim(),
-      extraLabel: game?.extraLabel || '',
+      serverLabel: prodDdCfg.serverLabel || game?.serverLabel || '',
+      zoneId: effectiveNeedsServer ? String(zoneId || '').trim() : '',
+      extraLabel: effectiveExtraLabel,
       extraInputRaw,
       extraInput,
       nickname: String(verifiedNickname || '').trim(),

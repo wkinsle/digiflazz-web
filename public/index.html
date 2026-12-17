@@ -1066,6 +1066,21 @@
                     <option value="No Delay"></option>
                     <option value="Instan"></option>
                   </datalist>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="new-prod-validation-mode">Mode Validasi Input <span class="opt">Opsional</span></label>
+                      <select id="new-prod-validation-mode">
+                        <option value="inherit">Ikuti Bawaan Kategori Game</option>
+                        <option value="digiflazz">Validasi ID &amp; Server (Cek Digiflazz)</option>
+                        <option value="nondigiflazz">Non-Digiflazz / Manual (Tanpa Cek ID)</option>
+                        <option value="via_login">Via Login (Email &amp; Password)</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="new-prod-check-sku">SKU Cek ID Digiflazz <span class="opt">Opsional</span></label>
+                      <input type="text" id="new-prod-check-sku" placeholder="Contoh: mlcekk (kosong = ikut kategori)" />
+                    </div>
+                  </div>
                   <div class="field">
                     <label for="new-prod-group-name">Sub-Kategori / Grup Produk <span class="opt">Opsional</span></label>
                     <input type="text" id="new-prod-group-name" list="prod-group-suggestions" placeholder="Contoh: Sistem 7-8 Hari, Preorder, Baru Rilis" />
@@ -1224,16 +1239,77 @@
           </div>
         </div>
 
-        <!-- Modal Edit Dropdown Khusus Per-Produk Manual -->
+        <!-- Modal Edit Lengkap Produk Manual (Kategori, Validasi, Dropdown, & Sheets) -->
         <div id="admin-prod-dd-modal" class="modal-backdrop" hidden>
-          <div class="modal-card admin-modal-card" role="dialog" aria-modal="true" style="max-width:620px;">
+          <div class="modal-card admin-modal-card" role="dialog" aria-modal="true" style="max-width:680px;">
             <div class="modal-header">
-              <h3 style="margin:0;">Atur Dropdown Produk: <span id="pdd-prod-name">-</span></h3>
+              <h3 style="margin:0;">⚙️ Edit Lengkap Produk: <span id="pdd-prod-name">-</span></h3>
               <button type="button" id="btn-close-pdd-modal" class="modal-close" aria-label="Tutup">&times;</button>
             </div>
             <form id="admin-prod-dd-form" class="modal-body admin-modal-body form-grid">
               <input type="hidden" id="pdd-prod-id" value="" />
-              <p class="panel-subtitle" style="margin:0 0 8px;">Tambahkan 1 atau 2 dropdown yang otomatis muncul ketika buyer memilih produk ini, serta atur akun penjual &amp; jumlah diamond untuk pencatatan otomatis ke Google Sheets.</p>
+              <p class="panel-subtitle" style="margin:0 0 8px;">Atur kategori game, mode validasi ID/Server (Digiflazz, Non-Digiflazz/Manual, atau Via Login), label input, dropdown produk, serta akun Google Sheets untuk produk ini.</p>
+              <div class="form-row-2">
+                <div class="field">
+                  <label for="pdd-game-id">Kategori / Game</label>
+                  <select id="pdd-game-id"></select>
+                </div>
+                <div class="field">
+                  <label for="pdd-validation-mode">Mode Validasi &amp; Formulir Input</label>
+                  <select id="pdd-validation-mode">
+                    <option value="inherit">Ikuti Bawaan Kategori Game</option>
+                    <option value="digiflazz">Validasi ID &amp; Server (Cek Digiflazz)</option>
+                    <option value="nondigiflazz">Non-Digiflazz / Manual (Tanpa Cek ID)</option>
+                    <option value="via_login">Via Login (Email &amp; Password)</option>
+                  </select>
+                </div>
+              </div>
+              <div id="pdd-digiflazz-opts" class="form-row-2" hidden>
+                <div class="field">
+                  <label for="pdd-check-sku">SKU Cek ID Digiflazz <span class="opt">Opsional</span></label>
+                  <input type="text" id="pdd-check-sku" placeholder="Contoh: mlcekk (kosong = ikut kategori)" />
+                </div>
+                <div class="field">
+                  <label for="pdd-format">Format ID / Server Digiflazz</label>
+                  <select id="pdd-format">
+                    <option value="">Ikuti Bawaan Kategori</option>
+                    <option value="concat">ID + Server (digabung tanpa spasi)</option>
+                    <option value="id_only">User ID saja (tanpa server)</option>
+                    <option value="dot">ID.Server (titik)</option>
+                    <option value="pipe">ID|Server (pipa)</option>
+                  </select>
+                </div>
+              </div>
+              <div id="pdd-input-opts" style="background:rgba(15,23,42,0.45);border:1px solid rgba(148,163,184,0.2);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;" hidden>
+                <div class="form-row-2">
+                  <div class="field" id="pdd-needs-server-wrap">
+                    <label for="pdd-needs-server">Kolom Server / Zone ID</label>
+                    <select id="pdd-needs-server">
+                      <option value="inherit">Ikuti Bawaan Kategori</option>
+                      <option value="yes">Tampilkan Kolom Server</option>
+                      <option value="no">Tanpa Kolom Server</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="pdd-id-label">Label Input Utama <span class="opt">Opsional</span></label>
+                    <input type="text" id="pdd-id-label" placeholder="Contoh: User ID / Username / Email" />
+                  </div>
+                </div>
+                <div class="form-row-2">
+                  <div class="field">
+                    <label for="pdd-server-label">Label Server / Zone <span class="opt">Opsional</span></label>
+                    <input type="text" id="pdd-server-label" placeholder="Contoh: Zone ID / Server" />
+                  </div>
+                  <div class="field">
+                    <label for="pdd-extra-label">Label Input Tambahan <span class="opt">Opsional</span></label>
+                    <input type="text" id="pdd-extra-label" placeholder="Contoh: Nickname / Login Via / Catatan" />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="pdd-helper-text">Catatan Petunjuk Step 1 <span class="opt">Opsional</span></label>
+                  <input type="text" id="pdd-helper-text" placeholder="Petunjuk singkat untuk pembeli saat memilih produk ini" />
+                </div>
+              </div>
               <div class="form-row-2">
                 <div class="field">
                   <label for="pdd-akun">Akun Penjual Default (Google Sheets) <span class="opt">Opsional</span></label>
@@ -2408,6 +2484,6 @@
     <span>💬 CHAT CS</span>
   </a>
 
-  <script src="/app.js?v=1.8.5"></script>
+  <script src="/app.js?v=1.8.6"></script>
 </body>
 </html>

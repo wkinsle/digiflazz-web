@@ -1,6 +1,6 @@
 {
   "name": "digiflazz-web",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "Digiflazz Game Top-Up Storefront, Admin Dashboard & Game ID Checker (Localhost + Netlify Ready)",
   "main": "server.js",
   "scripts": {
